@@ -266,3 +266,11 @@ Open follow-ups if he wants them:
   Verified anonymously: latest = v1.0.7, both assets, full download hash matches version.json.
   Token soultermx-107-build deleted; API with it returns 401.
 - Smoke note: the walkthrough no longer presses setup on win32 (it would really install Debian on the runner).
+- 1.0.8 SHIPPED: commit aa92d33, tag v1.0.8, CI #37 green.
+  https://github.com/soul-technologies/SoulTermX-Windows-Releases/releases/tag/v1.0.8
+  zip 162,972,694 bytes, sha256 5e39b6424975b4465dd2187fc24ccbe76c35ab23be6f54a90fbfe11e6f76c882
+  Verified anonymously (latest = v1.0.8, both assets, full download hash matches version.json).
+  Token soultermx-108-build (expiry Jan 2 2027) deleted; API with it returns 401.
+- 1.0.8 adds: probe `wsl -d Debian -e /bin/echo ok`; VirtualMachinePlatform + VirtualizationFirmwareEnabled +
+  HypervisorPresent flags; deriveBlocker() picks the missing step; card prints it with the command on its own
+  line and a copy button; setup button reports the blocker instead of re-downloading.

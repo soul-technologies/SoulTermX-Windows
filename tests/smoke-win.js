@@ -105,6 +105,23 @@ child.on('close', (code) => {
       if (!bc.ready.says || !bc.ready.noBlocker) problems.push('a working Debian is not reported ready');
       if (!bc.unknown.says) problems.push('an unconfirmed Debian is not reported honestly');
     }
+    const w1 = report.wsl1Check;
+    if (!w1) problems.push('the WSL1 card was not checked');
+    else {
+      if (!w1.saysWsl1) problems.push('a WSL1 distro is not named in the card');
+      if (!w1.note) problems.push('the WSL1 card does not say what WSL1 cannot do');
+      if (!w1.stillReady) problems.push('a running WSL1 distro is not reported ready');
+      if (!w1.offer || !w1.caveat) problems.push('the WSL1 fallback is not offered with its caveat');
+      if (!w1.later) problems.push('the card does not say the switch to WSL2 keeps the distro');
+    }
+    const badges = report.rowBadges || [];
+    const byId = {};
+    badges.forEach((b) => { byId[b.id] = b; });
+    if (badges.length !== 5) problems.push('the Debian rows are missing (' + badges.length + ')');
+    ['debian:sqlmap', 'debian:john', 'debian:hashcat', 'debian:metasploit', 'debian:ghidra'].forEach((id) => {
+      if (!byId[id] || !byId[id].badge) problems.push('no WSL1 badge on ' + id);
+    });
+    if (byId['debian:hashcat'] && byId['debian:hashcat'].wsl1 !== 'blocked') problems.push('hashcat is not marked as needing WSL2');
     const cr = report.cmdRowCheck;
     if (!cr || !cr.visible || cr.text !== 'wsl.exe --install --no-distribution' || !cr.copyBtn) problems.push('the command is not on its own line with a copy button: ' + JSON.stringify(cr));
   }

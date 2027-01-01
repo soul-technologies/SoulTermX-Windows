@@ -567,6 +567,7 @@ async function renderPrograms(opts) {
         el('span', { class: 'tag', text: r.sizeMb ? '~' + (r.sizeMb >= 1024 ? (r.sizeMb / 1024).toFixed(1) + ' ' + tr('unit.gb') : r.sizeMb + ' ' + tr('unit.mb')) : tr('programs.sizeUnknown') }),
         r.minutes ? el('span', { class: 'tag', text: tr('programs.minutes') + ' ~' + r.minutes }) : el('span', {}),
         r.needsX ? el('span', { class: 'tag writes', text: tr('programs.needsX') }) : el('span', {}),
+        r.wsl1Ar ? el('span', { class: 'tag' + (r.wsl1Blocked ? ' writes' : ''), text: S.lang === 'ar' ? (r.wsl1Ar || '') : (r.wsl1En || '') }) : el('span', {}),
         el('span', { class: 'tag', text: r.wingetId || tr('programs.custom') }),
       ]);
       const actions = el('div', { class: 'modelActions' });
@@ -585,7 +586,9 @@ async function renderPrograms(opts) {
           onclick: () => installDebian(r),
         }));
       }
-      if (!r.installed && r.debian && !r.canInstall) {
+      if (!r.installed && r.debian && r.wsl1Blocked) {
+        actions.appendChild(el('span', { class: 'hint', text: tr('programs.needsWsl2') }));
+      } else if (!r.installed && r.debian && !r.canInstall) {
         actions.appendChild(el('span', { class: 'hint', text: tr('programs.needsDebian') }));
       }
       if (!r.installed && r.wingetId && r.canInstall) {
@@ -659,7 +662,15 @@ const WSL_BLOCK = {
 /** Why a registered Debian cannot run, and the one step that unblocks it. */
 function wslBlockerLines(st) {
   const pair = WSL_BLOCK[(st && st.blocker) || 'unknown'] || WSL_BLOCK.unknown;
-  return [tr('wsl.regNotRunnable') + ' ' + tr(pair[0]), tr(pair[1]), tr('wsl.recheck')];
+  const lines = [tr('wsl.regNotRunnable') + ' ' + tr(pair[0]), tr(pair[1])];
+  if (st && (st.blocker === 'virtualization' || st.blocker === 'both')) {
+    // The way out today, with what it costs, before he presses anything.
+    lines.push(tr('wsl.wsl1Offer'));
+    lines.push(tr('wsl.wsl1Caveat'));
+    lines.push(tr('wsl.canSwitchLater'));
+  }
+  lines.push(tr('wsl.recheck'));
+  return lines;
 }
 
 const WSL_RESULT = {
@@ -696,6 +707,10 @@ function wslLines(st) {
   if (st.defaultVersion) lines.push(tr('wsl.version') + ': ' + st.defaultVersion);
   // When the verdict line already said Debian is missing, it is not repeated.
   const alreadySaid = st.enabled && !hasDistros && !st.debian;
+  if (st.wsl1) {
+    lines.push(tr('wsl.onWsl1'));
+    lines.push(tr('wsl.wsl1Note'));
+  }
   if (st.debian && st.debianRuns === false) {
     // Installed is not the same as working: say which Windows piece is missing.
     lines.push(...wslBlockerLines(st));
@@ -763,6 +778,9 @@ async function refreshWsl() {
     if (!S.wslNote) showDetail(st.detail || '');
     if (st.debian) $('#btnWslSetup').classList.add('hidden');
     else $('#btnWslSetup').classList.remove('hidden');
+    const stuck = st.debian && st.debianRuns === false && (st.blocker === 'virtualization' || st.blocker === 'both');
+    $('#btnWsl1Install').classList.toggle('hidden', !stuck);
+    $('#btnWslSwitch2').classList.toggle('hidden', !(st.wsl1 && st.virtualizationProven === true));
     if (st.needsRestart || st.setupPending) $('#btnWslRestart').classList.remove('hidden');
     window.__wslState = st;
     return st;
@@ -801,6 +819,32 @@ $('#btnWslCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(cmd); toast(tr('wsl.copied'), 2500); }
   catch (e) { toast(tr('wsl.copyFailed'), 4000); }
 });
+async function wslRun(fn, busyText) {
+  const text = $('#wslText');
+  const btn = $('#btnWslSetup');
+  if (S.wslBusy) return;
+  S.wslBusy = true;
+  if (btn) btn.disabled = true;
+  $('#btnWslStop').classList.remove('hidden');
+  S.wslNote = tr(busyText);
+  text.textContent = S.wslNote;
+  try {
+    const r = await fn();
+    const code = (r && r.code) || 'failed';
+    S.wslNote = code === 'blocked' ? wslBlockerLines(r).join('\n') : tr(WSL_RESULT[code] || 'wsl.resFailed');
+    if (r && r.command) S.wslNote += '\n' + tr('wsl.runManual') + '\n' + r.command;
+    if (r && r.detail) showDetail(r.detail);
+  } catch (e) {
+    S.wslNote = tr('wsl.resFailed') + '\n' + cleanText(String(e.message || e));
+  } finally {
+    S.wslBusy = false;
+    if (btn) btn.disabled = false;
+    $('#btnWslStop').classList.add('hidden');
+  }
+  refreshWsl();
+}
+$('#btnWsl1Install').addEventListener('click', () => wslRun(() => window.soul.wsl.installWsl1(), 'wsl.workingWsl1'));
+$('#btnWslSwitch2').addEventListener('click', () => wslRun(() => window.soul.wsl.switchTo2(), 'wsl.workingSwitch2'));
 $('#btnWslStop').addEventListener('click', async () => {
   S.wslNote = tr('wsl.resCancelled');
   try { await window.soul.wsl.cancel(); } catch (e) { /* nothing running */ }

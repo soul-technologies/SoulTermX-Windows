@@ -135,6 +135,9 @@ class Programs {
     }
     // The tools that live inside Debian, checked there rather than on Windows.
     const debianReady = (this.debianState || {}).debian === true;
+    // WSL1 is a translation layer: some of these tools cannot work there at all, and installing one
+    // that cannot run is worse than saying so.
+    const onWsl1 = (this.debianState || {}).wsl1 === true;
     for (const t of DEBIAN_TOOLS) {
       let there = false;
       if (debianReady) {
@@ -159,9 +162,14 @@ class Programs {
         minutes: t.minutes,
         needsX: !!t.needsX,
         curated: true,
-        canInstall: debianReady,
+        canInstall: debianReady && !(onWsl1 && t.wsl1 === 'blocked'),
         debian: true,
         debianMissing: !debianReady,
+        wsl1: t.wsl1 || '',
+        wsl1Ar: t.wsl1Ar || '',
+        wsl1En: t.wsl1En || '',
+        wsl1Blocked: !!(onWsl1 && t.wsl1 === 'blocked'),
+        onWsl1,
       });
     }
     for (const p of this.custom()) {

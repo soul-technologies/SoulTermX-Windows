@@ -228,10 +228,33 @@ module.exports = function walkthrough({ getWin, outDir }) {
         unknown: { says: unk.indexOf(tr('wsl.debianUnconfirmed')) >= 0 },
       };
     })()`);
+    // 1.0.9: a WSL1 distro says so, the way out is offered with its cost, and the WSL2 switch only
+    // appears when Windows says virtualization is really available.
+    const wsl1Check = await wc.executeJavaScript(`(() => {
+      const base = { windows: true, build: 19045, enabled: true, defaultVersion: 2, debian: true, debianRuns: true,
+        distros: [{ name: 'Debian', state: 'Running', version: '1' }], debianVersion: '1', wsl1: true, emptyDistros: false,
+        error: '', setupPending: false, debianIncomplete: [], vmPlatform: null, vtEnabled: null, virtualizationProven: false };
+      const lines = wslLines(base).join(' | ');
+      const stuck = Object.assign({}, base, { debianRuns: false, blocker: 'virtualization', blockerCommand: '' });
+      const stuckLines = wslLines(stuck).join(' | ');
+      return {
+        saysWsl1: lines.indexOf(tr('wsl.onWsl1')) >= 0,
+        note: lines.indexOf(tr('wsl.wsl1Note')) >= 0,
+        stillReady: lines.indexOf(tr('wsl.debianReady')) >= 0,
+        offer: stuckLines.indexOf(tr('wsl.wsl1Offer')) >= 0,
+        caveat: stuckLines.indexOf(tr('wsl.wsl1Caveat')) >= 0,
+        later: stuckLines.indexOf(tr('wsl.canSwitchLater')) >= 0,
+      };
+    })()`);
+    const rowBadges = await wc.executeJavaScript(`(async () => {
+      const data = await window.soul.programs.list({});
+      const rows = (data.rows || []).filter((r) => r.group === 'debian');
+      return rows.map((r) => ({ id: r.id, wsl1: r.wsl1, badge: r.wsl1Ar, blocked: !!r.wsl1Blocked }));
+    })()`);
     // The command must sit on its own line with a copy button, not inside a sentence.
     await wc.executeJavaScript(`(() => {
       const st = { windows: true, build: 19045, enabled: true, defaultVersion: 2, debian: true, debianRuns: false,
-        blocker: 'vm-platform', blockerCommand: 'wsl.exe --install --no-distribution', distros: [{ name: 'Debian', state: 'Stopped', version: '2' }],
+        blocker: 'both', blockerCommand: 'wsl.exe --install --no-distribution', distros: [{ name: 'Debian', state: 'Stopped', version: '2' }],
         emptyDistros: false, error: '', setupPending: false, debianIncomplete: [] };
       window.__st = st;
       document.querySelector('#wslCard').classList.remove('hidden');
@@ -243,9 +266,26 @@ module.exports = function walkthrough({ getWin, outDir }) {
     await wc.executeJavaScript(`(() => { let el = document.querySelector('#wslCard'); while (el) { if (el.scrollHeight > el.clientHeight + 10) el.scrollTop = 0; el = el.parentElement; } document.querySelector('#wslCard').scrollIntoView({ block: 'start' }); return true; })()`);
     await new Promise((r) => setTimeout(r, 600));
     const cmdRowCheck = await wc.executeJavaScript(`({ text: document.querySelector('#wslCmd').textContent, visible: !document.querySelector('#wslCmdRow').classList.contains('hidden'), copyBtn: !!document.querySelector('#btnWslCopy') })`);
+    await wc.executeJavaScript(`document.querySelector('#btnWsl1Install').classList.remove('hidden'); document.querySelector('#btnWslCmdReset') && 0; true`);
     await new Promise((r) => setTimeout(r, 500));
     fs.writeFileSync(path.join(dir, 'wsl-blocked.png'), (await wc.capturePage()).toPNG());
     shots.push(path.join(dir, 'wsl-blocked.png'));
+    // WSL1 running, with the switch offered only because Windows proved virtualization is on.
+    await wc.executeJavaScript(`(() => {
+      const st = { windows: true, build: 19045, enabled: true, defaultVersion: 2, debian: true, debianRuns: true,
+        debianVersion: '1', wsl1: true, distros: [{ name: 'Debian', state: 'Running', version: '1' }], emptyDistros: false,
+        error: '', setupPending: false, debianIncomplete: [], virtualizationProven: true };
+      document.querySelector('#wslCard').classList.remove('hidden');
+      document.querySelector('#wslText').textContent = wslBlock(st, null);
+      document.querySelector('#wslCmdRow').classList.add('hidden');
+      document.querySelector('#btnWsl1Install').classList.add('hidden');
+      document.querySelector('#btnWslSwitch2').classList.remove('hidden');
+      let el = document.querySelector('#wslCard'); while (el) { if (el.scrollHeight > el.clientHeight + 10) el.scrollTop = 0; el = el.parentElement; }
+      return true;
+    })()`);
+    await new Promise((r) => setTimeout(r, 500));
+    fs.writeFileSync(path.join(dir, 'wsl1-state.png'), (await wc.capturePage()).toPNG());
+    shots.push(path.join(dir, 'wsl1-state.png'));
     // Render his state in the card and photograph it, so the line is judged from pixels, not strings.
     await wc.executeJavaScript(`document.querySelector('.navItem[data-tab="programs"]').click()`);
     await new Promise((r) => setTimeout(r, 1200));
@@ -309,6 +349,8 @@ module.exports = function walkthrough({ getWin, outDir }) {
       wslShot,
       pressCheck,
       blockerCheck,
+      wsl1Check,
+      rowBadges,
       cmdRowCheck,
       resultKeys,
       convCheck,

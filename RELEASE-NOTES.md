@@ -1,5 +1,27 @@
 # SoulTerm X for Windows - release notes
 
+## 1.0.9
+
+### بالعربي
+
+**WSL1 بقى معروف ومفهوم.** لو ديبيان شغالة على WSL1، الكارت بيقول كده في سطر، وبعده سطر واحد يعني إيه: مفيش GPU ولا iptables ولا systemd، وأدوات زي هاش كات وأجزاء من ميتاسبلويت محتاجة WSL2.
+
+**طريق بديل جاهز لما الـ virtualization تكون مقفولة.** في الحالة اللي إنت فيها، الكارت بيعرض "سطّب ديبيان على WSL1" مع التكلفة مكتوبة قبل ما تدوس، وسطر بيقول إنك تقدر تحوّل لـ WSL2 بعدين من غير ما تفقد ديبيان ولا أي حاجة مسطبة جواها.
+
+**كل أداة ديبيان بتقول بتشتغل فين.** كل صف فيه شارة بالعربي: سيكول ماب وجون شغالين على WSL1 وWSL2، ميتاسبلويت شغال بس أدوات الشبكة اللي محتاجة iptables أو التقاط باكيتات محتاجة WSL2، جيدرا شغال من غير واجهة، وهاش كات محتاج WSL2 - وعلى WSL1 الصف بيتقفل بسبب مكتوب بدل ما يتسطّب ويطلع "No devices found".
+
+**زرار التحويل لـ WSL2 بيظهر بس لما يكون متاح فعلاً.** التطبيق بيقرأ من ويندوز إن مكوّن Virtual Machine Platform شغال والـ virtualization في المعالج مفعّلة، وبعد كده بس يعرض الزرار.
+
+### English
+
+**WSL1 is recognised and explained.** When Debian runs on WSL1 the card says so on one line, followed by one line on what that costs: no GPU, no iptables, no systemd, and tools like hashcat and parts of Metasploit need WSL2.
+
+**A working way out when virtualization is off.** In his state the card offers "Install Debian on WSL1" with the cost written before he presses, and a line saying he can switch to WSL2 later without losing Debian or anything installed in it.
+
+**Every Debian tool says where it works.** Each row carries an Arabic badge: sqlmap and John work on both, Metasploit works but its network modules that need iptables or packet capture need WSL2, Ghidra works headless, and hashcat needs WSL2 - on WSL1 the row is disabled with the reason instead of installing something that answers "No devices found".
+
+**The WSL2 switch only appears when it can actually work.** The app reads from Windows that the Virtual Machine Platform component is on and the processor's virtualization is enabled, and only then offers the button.
+
 ## 1.0.8
 
 ### بالعربي

@@ -178,6 +178,17 @@ function cleanOut(text, max) {
     .slice(-(max || 900));
 }
 
+/** What Windows says a virtual machine needs. Reads without administrator rights; null = unreadable. */
+async function readVirtualization(base) {
+  if (base.vmPlatform !== null && base.vtEnabled !== null) return;
+  const vmp = await tools.runShell("Get-CimInstance Win32_OptionalFeature -Filter \"Name='VirtualMachinePlatform'\" | Select-Object -ExpandProperty InstallState", { shell: 'powershell', timeout: 20000 });
+  base.vmPlatform = parseVmPlatform(vmp.out);
+  const vt = await tools.runShell('(Get-CimInstance Win32_Processor | Select-Object -First 1).VirtualizationFirmwareEnabled', { shell: 'powershell', timeout: 20000 });
+  base.vtEnabled = parseVt(vt.out);
+  const hv = await tools.runShell('(Get-CimInstance Win32_ComputerSystem).HypervisorPresent', { shell: 'powershell', timeout: 20000 });
+  base.hypervisor = parseVt(hv.out);
+}
+
 async function wslState() {
   const base = {
     windows: process.platform === 'win32',
@@ -193,6 +204,10 @@ async function wslState() {
     blockerCommand: '',
     vmPlatform: null,
     vtEnabled: null,
+    hypervisor: null,
+    debianVersion: '',
+    wsl1: false,
+    virtualizationProven: false,
     error: '',
     detail: '',
     setupPending: !!store.get('wslRestartPending', false),
@@ -217,7 +232,10 @@ async function wslState() {
   base.emptyDistros = read.enabled && read.distros.length === 0;
   base.error = read.error;
   const hasTable = /NAME\s+STATE\s+VERSION/i.test(lOut);
-  base.debian = base.distros.some((d) => /debian/i.test(d.name));
+  const debianDistro = base.distros.find((d) => /debian/i.test(d.name)) || null;
+  base.debian = !!debianDistro;
+  base.debianVersion = debianDistro ? String(debianDistro.version || '') : '';
+  base.wsl1 = base.debian && base.debianVersion === '1';
   if (base.debian && base.setupPending) { store.set('wslRestartPending', false); base.setupPending = false; }
   // A registered distribution is not a working one: on this machine Debian installed and then failed to
   // boot because Windows had no virtual machine to give it. Only a real run answers that.
@@ -232,17 +250,17 @@ async function wslState() {
     } else {
       base.debianRuns = false;
       base.probeDetail = probe.out;
-      const vmp = await tools.runShell("Get-CimInstance Win32_OptionalFeature -Filter \"Name='VirtualMachinePlatform'\" | Select-Object -ExpandProperty InstallState", { shell: 'powershell', timeout: 20000 });
-      base.vmPlatform = parseVmPlatform(vmp.out);
-      const vt = await tools.runShell('(Get-CimInstance Win32_Processor | Select-Object -First 1).VirtualizationFirmwareEnabled', { shell: 'powershell', timeout: 20000 });
-      base.vtEnabled = parseVt(vt.out);
-      const hv = await tools.runShell('(Get-CimInstance Win32_ComputerSystem).HypervisorPresent', { shell: 'powershell', timeout: 20000 });
-      base.hypervisor = parseVt(hv.out);
+      await readVirtualization(base);
       base.blocker = deriveBlocker({ vmPlatform: base.vmPlatform, vtEnabled: base.vtEnabled, hypervisor: base.hypervisor, failure: probe.out });
       base.blockerCommand = base.blocker === 'vm-platform' || base.blocker === 'both' ? 'wsl.exe --install --no-distribution' : '';
     }
+    // On WSL1 the flags decide whether the switch to WSL2 can be offered at all, so they are read there
+    // too, not only when something already failed.
+    if (base.wsl1) await readVirtualization(base);
   }
   // The detail box keeps both real answers, whatever their exit codes: that is the evidence behind the line.
+  // Only claim virtualization is available when Windows says both pieces are on.
+  base.virtualizationProven = base.vmPlatform === true && base.vtEnabled === true;
   base.detail = cleanOut([sOut, hasTable ? '' : lOut, base.probeDetail || ''].filter(Boolean).join('\n'), 1200);
   return base;
 }
@@ -590,6 +608,28 @@ handle('programs:launch', async (target) => {
 handle('programs:install', async (id) => programs.install(String(id || '')));
 handle('wsl:state', async () => wslState());
 handle('wsl:setup', async () => wslSetupRun());
+handle('wsl:installWsl1', async () => {
+  // The way in on a machine where WSL2 cannot start: no virtual machine, no GPU, no iptables.
+  const setDefault = await runWslCommand(['--set-default-version', '1'], 120000);
+  const install = await runWslCommand(['--install', '-d', 'Debian'], 25 * 60 * 1000);
+  const state = await wslState();
+  const detail = cleanOut((setDefault.out || '') + '\n' + (install.out || '') + '\n' + (state.probeDetail || ''), 1200);
+  if (state.debian && state.debianRuns === true) return { ok: true, code: 'ready', restart: false, state, detail };
+  if (state.debian) return { ok: false, code: 'blocked', blocker: state.blocker || 'unknown', restart: false, state, detail, command: state.blockerCommand };
+  return { ok: false, code: 'failed', restart: false, state, detail, command: 'wsl --set-default-version 1 && wsl --install -d Debian' };
+});
+handle('wsl:switchTo2', async () => {
+  const before = await wslState();
+  if (!before.virtualizationProven) {
+    return { ok: false, code: 'manual', restart: false, state: before, detail: '', command: 'wsl --set-version Debian 2' };
+  }
+  const r = await runWslCommand(['--set-version', 'Debian', '2'], 30 * 60 * 1000);
+  const state = await wslState();
+  const detail = cleanOut((r.out || '') + '\n' + (state.probeDetail || ''), 1200);
+  if (state.debian && state.wsl1 === false && state.debianRuns === true) return { ok: true, code: 'ready', restart: false, state, detail };
+  if (state.debian && state.debianRuns === false) return { ok: false, code: 'blocked', blocker: state.blocker || 'unknown', restart: false, state, detail, command: state.blockerCommand };
+  return { ok: false, code: 'failed', restart: false, state, detail, command: 'wsl --set-version Debian 2' };
+});
 handle('wsl:cancel', async () => {
   if (!wslProc) return false;
   try { wslProc.kill(); } catch (_) { /* gone */ }

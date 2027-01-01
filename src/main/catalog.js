@@ -119,7 +119,10 @@ const DEBIAN_TOOLS = [
     sizeMb: 6,
     minutes: 1,
     needsX: false,
-    steps: [
+        wsl1: 'works',
+    wsl1Ar: 'شغال على WSL1 وWSL2.',
+    wsl1En: 'Works on WSL1 and WSL2.',
+steps: [
       'apt-get update -y',
       'DEBIAN_FRONTEND=noninteractive apt-get install -y sqlmap',
     ],
@@ -135,7 +138,10 @@ const DEBIAN_TOOLS = [
     sizeMb: 12,
     minutes: 1,
     needsX: false,
-    steps: [
+        wsl1: 'works',
+    wsl1Ar: 'شغال على WSL1 وWSL2 - على المعالج بس.',
+    wsl1En: 'Works on WSL1 and WSL2 - CPU only.',
+steps: [
       'apt-get update -y',
       'DEBIAN_FRONTEND=noninteractive apt-get install -y john',
     ],
@@ -151,7 +157,10 @@ const DEBIAN_TOOLS = [
     sizeMb: 15,
     minutes: 1,
     needsX: false,
-    steps: [
+        wsl1: 'blocked',
+    wsl1Ar: 'محتاج WSL2. على WSL1 مفيش OpenCL فمش هيلاقي جهاز يشتغل عليه.',
+    wsl1En: 'Needs WSL2. On WSL1 there is no OpenCL, so it finds no device to run on.',
+steps: [
       'apt-get update -y',
       'DEBIAN_FRONTEND=noninteractive apt-get install -y hashcat',
     ],
@@ -167,7 +176,10 @@ const DEBIAN_TOOLS = [
     sizeMb: 1500,
     minutes: 20,
     needsX: false,
-    steps: [
+        wsl1: 'limited',
+    wsl1Ar: 'شغال على WSL1 وWSL2، بس أدوات الشبكة اللي محتاجة iptables أو التقاط باكيتات محتاجة WSL2. قاعدة البيانات بتتشغل بإيد التطبيق.',
+    wsl1En: 'Works on WSL1 and WSL2, but modules that need iptables or packet capture need WSL2. The app starts the database itself.',
+steps: [
       'apt-get update -y',
       'DEBIAN_FRONTEND=noninteractive apt-get install -y curl gnupg',
       'curl -fsSL https://apt.metasploit.com/metasploit-framework.gpg.key | gpg --dearmor -o /usr/share/keyrings/metasploit.gpg',
@@ -187,7 +199,10 @@ const DEBIAN_TOOLS = [
     sizeMb: 1400,
     minutes: 20,
     needsX: true,
-    steps: [
+        wsl1: 'limited',
+    wsl1Ar: 'التحليل من غير واجهة شغال على WSL1 وWSL2. الواجهة محتاجة X server.',
+    wsl1En: 'Headless analysis works on WSL1 and WSL2. The window needs an X server.',
+steps: [
       'apt-get update -y',
       'DEBIAN_FRONTEND=noninteractive apt-get install -y openjdk-17-jdk-headless unzip curl',
       "curl -sS https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest | grep -o 'https://[^\"]*_PUBLIC_[0-9]*\.zip' | head -1 > /tmp/ghidra.url",
