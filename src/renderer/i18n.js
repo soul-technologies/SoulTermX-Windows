@@ -66,6 +66,7 @@ const STRINGS = {
     'wsl.step': 'خطوة',
     'wsl.installCancelled': 'التثبيت اتوقف. اللي اتسطّب نصّه مش هيتحسب، وشوف الحالة هتقول كده.',
     'wsl.stop': 'وقّف التثبيت',
+    'wsl.details': 'التفاصيل',
 
     'wsl.restartNow': 'أعد تشغيل ويندوز',
     'wsl.cancelRestart': 'ألغي إعادة التشغيل',
@@ -139,6 +140,7 @@ const STRINGS = {
     'models.stop': 'وقّف',
     'models.noRuntime': 'المحرك مش متثبت',
     'models.needOne': 'نزّل موديل الأول',
+    'models.startFailed': 'العقل مقدرش يبدأ. التفاصيل تحت في صفحة البرامج.',
     'log.title': 'سجل الأفعال',
     'log.sub': 'كل نداء ووسائطه ونتيجته. مفيش حاجة مستخبية.',
     'log.clear': 'فضّي',
@@ -267,6 +269,7 @@ const STRINGS = {
     'wsl.step': 'step',
     'wsl.installCancelled': 'The install was stopped. What was installed is not counted as done, and the state check will say so.',
     'wsl.stop': 'Stop the install',
+    'wsl.details': 'Details',
 
     'wsl.restartNow': 'Restart Windows',
     'wsl.cancelRestart': 'Cancel the restart',
@@ -340,6 +343,7 @@ const STRINGS = {
     'models.stop': 'Stop',
     'models.noRuntime': 'runtime not installed',
     'models.needOne': 'Download a model first',
+    'models.startFailed': 'The mind could not start. The details are in the Programs page.',
     'log.title': 'Action log',
     'log.sub': 'Every call, its arguments and its result. Nothing is hidden.',
     'log.clear': 'Clear',

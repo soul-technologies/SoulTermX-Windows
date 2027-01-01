@@ -153,6 +153,17 @@ app.on('window-all-closed', () => {
 
 /* ---------------------------------------------------------------- WSL */
 
+/** Command output is evidence, never a sentence: strip the control codes and keep it for the detail box. */
+function cleanOut(text, max) {
+  return String(text || '')
+    .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+    .replace(/\r/g, '')
+    .split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim()).join('\n')
+    .trim()
+    .slice(-(max || 900));
+}
+
 async function wslState() {
   const base = {
     windows: process.platform === 'win32',
@@ -163,35 +174,47 @@ async function wslState() {
     distros: [],
     debian: false,
     error: '',
-    raw: '',
+    detail: '',
     setupPending: !!store.get('wslRestartPending', false),
-    debianIncomplete: store.get('debianIncomplete', []),
+    debianIncomplete: (store.get('debianIncomplete', []) || []).map((id) => {
+      const t = debianFind(id);
+      return { id, name: t ? t.name : id, nameAr: t ? t.nameAr : id };
+    }),
   };
   if (!base.windows) { base.error = 'not-windows'; return base; }
   const b = await tools.runShell('[System.Environment]::OSVersion.Version.Build', { shell: 'powershell', timeout: 20000 });
   base.build = parseInt(String(b.out).replace(/\D+/g, ''), 10) || 0;
+
   const status = await tools.runShell('wsl.exe --status', { shell: 'powershell', timeout: 25000 });
-  const sOut = String(status.out || '').replace(/\0/g, '');
-  base.raw = sOut.slice(0, 600);
+  const sOut = cleanOut(status.out, 800);
   if (status.code === 0) {
     base.enabled = true;
     const v = /Default Version:\s*(\d+)/i.exec(sOut);
     if (v) base.defaultVersion = parseInt(v[1], 10) || 0;
-  } else if (/not installed|optional component|WSL_E_|is not installed/i.test(sOut)) {
+  } else if (/optional component|WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED|not installed|not enabled/i.test(sOut)) {
     base.enabled = false;
     base.error = 'wsl-not-enabled';
   } else {
     base.error = 'wsl-status-failed';
   }
+
   const list = await tools.runShell('wsl.exe -l -v', { shell: 'powershell', timeout: 25000 });
-  const lines = String(list.out || '').replace(/\0/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const rows = lines.slice(1).filter((l) => !/^(name\s+state\s+version)$/i.test(l));
-  base.distros = rows.map((l) => {
-    const parts = l.split(/\s+/);
-    return { name: (parts[0] || '').replace(/^\*/, ''), state: parts[1] || '', version: parts[2] || '' };
-  }).filter((d) => d.name);
+  const lOut = cleanOut(list.out, 800);
+  // Only a real table is a list of distributions. Anything else is an error message, and it is kept
+  // as detail, never parsed into "distros" and never pasted into a sentence.
+  const table = list.code === 0 && /NAME\s+STATE\s+VERSION/i.test(lOut);
+  if (table) {
+    const lines = lOut.split('\n').map((l) => l.trim()).filter(Boolean);
+    const headerAt = lines.findIndex((l) => /NAME\s+STATE\s+VERSION/i.test(l));
+    base.distros = lines.slice(headerAt + 1).map((l) => {
+      const parts = l.split(/\s+/);
+      return { name: (parts[0] || '').replace(/^\*/, ''), state: parts[1] || '', version: parts[2] || '' };
+    }).filter((d) => d.name && !/^[-\s]*$/.test(d.name));
+  }
   base.debian = base.distros.some((d) => /debian/i.test(d.name));
-  if (!base.enabled && list.code !== 0 && !base.error) base.error = 'wsl-list-failed';
+  if (base.debian && base.setupPending) { store.set('wslRestartPending', false); base.setupPending = false; }
+  if (!table && list.code !== 0 && !base.error) base.error = 'wsl-list-failed';
+  base.detail = cleanOut((status.code === 0 ? sOut : '') + (table ? '' : '\n' + lOut), 900);
   return base;
 }
 
@@ -216,18 +239,31 @@ async function wslSetupRun() {
   const declined = /canceled by the user|cancelled by the user|operation was canceled|Access is denied|The operation was canceled/i.test(out);
   store.set('wslSetupAt', new Date().toISOString());
   const state = await wslState();
+  const detail = cleanOut(out, 900);
   if (declined) {
-    return { ok: false, declined: true, restart: false, state, text: 'Windows asked for administrator rights and the answer was no, so nothing was changed.' };
+    return { ok: false, declined: true, restart: false, state, detail, text: 'Windows asked for administrator rights and the answer was no, so nothing was changed.' };
   }
   if (r.code !== 0) {
-    return { ok: false, restart: false, state, text: 'Windows answered with an error: ' + out.slice(-400) };
+    return { ok: false, restart: false, state, detail, text: 'Windows answered with an error. The details are below.' };
   }
   store.set('wslRestartPending', true);
+  const after = await wslState();
+  if (after.debian) {
+    return {
+      ok: true,
+      restart: true,
+      state: after,
+      detail,
+      text: 'WSL is on and Debian is installed. Windows needs one restart before Debian can start: restart Windows yourself, then open this app again and Debian will be ready.',
+    };
+  }
   return {
     ok: true,
     restart: true,
-    state,
-    text: 'WSL and Debian are set up. Windows needs one restart before Debian can start: restart Windows yourself, then open this app again and the Debian state will be here.',
+    state: after,
+    detail,
+    next: 'restart-then-setup-again',
+    text: 'WSL is switched on. Windows needs one restart now. After the restart, open this app and press the setup button once more: that finishes installing Debian.',
   };
 }
 

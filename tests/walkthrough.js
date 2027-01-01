@@ -165,6 +165,16 @@ module.exports = function walkthrough({ getWin, outDir }) {
     };
 
 
+    // 1.0.6: command output must never be pasted into the state sentence.
+    const wslTextCheck = await wc.executeJavaScript(`(() => {
+      const bad = { windows: true, build: 19045, enabled: false, defaultVersion: 0, distros: [],
+        debian: false, error: 'wsl-not-enabled',
+        detail: 'Install (it, vby) The (system, vmay) Error (code: ; WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED)',
+        setupPending: true, debianIncomplete: [{ id: 'debian:metasploit', name: 'Metasploit Framework', nameAr: 'ميتاسبلويت' }] };
+      const lines = wslLines(bad).join(' | ');
+      return { text: lines, clean: lines.indexOf('WSL_E_') < 0 && lines.indexOf('vby') < 0 && lines.indexOf('(code:') < 0, hasArabic: lines.indexOf('مش مفعّل') >= 0 || lines.indexOf('مفيش') >= 0, namesIncomplete: lines.indexOf('ميتاسبلويت') >= 0 && lines.indexOf('debian:metasploit') < 0 };
+    })()`);
+
     // 1.0.3: conversations are saved, titled from the first message, reopened and deleted.
     const convCheck = await wc.executeJavaScript(`(async () => {
       document.querySelector('.navItem[data-tab="chat"]').click();
@@ -206,6 +216,7 @@ module.exports = function walkthrough({ getWin, outDir }) {
       settingsCheck,
       promptCheck,
       protocolCheck,
+      wslTextCheck,
       convCheck,
       at: new Date().toISOString(),
       platform: process.platform,

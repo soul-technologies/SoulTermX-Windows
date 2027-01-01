@@ -1,5 +1,19 @@
 # SoulTerm X for Windows - release notes
 
+## 1.0.6
+
+### بالعربي
+
+**سطر حالة WSL بقى كلام نظيف.** كان بيحط نص خطأ ويندوز الخام جوه الجملة، فيطلع كلام مكسّر. دلوقتي السطر جمل عربية بس: إصدار ويندوز، WSL مفعّل ولا لأ، محتاج إعادة تشغيل ولا لأ، التوزيعات، وديبيان جاهزة ولا لأ. والنص التقني اتنقل تحت "التفاصيل" في بلوك منفصل. نفس المعالجة اتطبقت على رسايل تثبيت البرامج وأدوات ديبيان وبدء العقل: جملة عربية واحدة، والتفاصيل لو حبيت تشوفها.
+
+**تجهيز ديبيان بقى بيقول كل خطوة.** لو ويندوز محتاج إعادة تشغيل بعد ما تفعّل WSL، التطبيق بيقول كده بصراحة ويوريك زر إعادة التشغيل، وبعد ما ترجع يقولك دوس زر التجهيز تاني علشان تكمّل تنزيل ديبيان، وبعدها بيوريك ديبيان جاهزة.
+
+### English
+
+**The WSL state line is clean prose now.** It used to drop Windows' raw error text into the sentence, which came out as broken fragments. The line is Arabic sentences only: the Windows build, whether WSL is enabled, whether a restart is pending, the distributions, and whether Debian is ready. The technical text moved into a Details block below it. The same treatment went to the program-install, Debian-tool and mind-start messages: one clean sentence, with the detail behind Details.
+
+**Setting up Debian now says every step.** If Windows needs a restart after enabling WSL, the app says so plainly, shows the restart button, and when he comes back it tells him to press the setup button once more to finish installing Debian - then shows Debian ready.
+
 ## 1.0.5
 
 ### بالعربي

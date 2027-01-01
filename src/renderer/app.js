@@ -619,13 +619,32 @@ async function installProgram(row) {
   try {
     const r = await window.soul.programs.install(row.id);
     if (r && r.ok) toast(tr('programs.installedOk') + ' ' + (S.lang === 'ar' ? row.nameAr : row.name), 5000);
-    else toast(tr('programs.installedFail') + ': ' + (r ? String(r.text || '').slice(-200) : ''), 8000);
+    else { toast(tr('programs.installedFail') + ' · ' + (S.lang === 'ar' ? row.nameAr : row.name), 8000); showDetail(r ? r.text : ''); }
   } catch (e) {
     toast(tr('programs.installedFail') + ': ' + String(e.message || e), 8000);
   } finally {
     S.installing = null;
     renderPrograms({ refresh: true });
   }
+}
+
+/** Command output is never a sentence: strip the control codes before anything reaches the window. */
+function cleanText(t) {
+  return String(t || '')
+    .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+    .replace(/\r/g, '')
+    .trim();
+}
+
+function showDetail(text) {
+  const box = $('#wslDetails');
+  const pre = $('#wslDetail');
+  if (!box || !pre) return;
+  const clean = cleanText(text);
+  if (!clean) { box.classList.add('hidden'); pre.textContent = ''; return; }
+  pre.textContent = clean.slice(-1500);
+  box.classList.remove('hidden');
 }
 
 /** The WSL state in plain words: what is on, what is missing, and why if a command failed. */
@@ -643,7 +662,7 @@ function wslLines(st) {
   lines.push(st.debian ? tr('wsl.debianReady') : tr('wsl.debianMissing'));
   if (st.setupPending) lines.push(tr('wsl.restartStillPending'));
   if (st.debianIncomplete && st.debianIncomplete.length) {
-    lines.push(tr('wsl.incomplete') + ': ' + st.debianIncomplete.join(', '));
+    lines.push(tr('wsl.incomplete') + ': ' + st.debianIncomplete.map((x) => (S.lang === 'ar' ? (x.nameAr || x.name || x.id) : (x.name || x.id))).join(', '));
   }
   if (st.error) {
     if (st.error === 'wsl-not-enabled') lines.push(tr('wsl.errNotEnabled'));
@@ -662,9 +681,10 @@ async function installDebian(row) {
   try {
     const r = await window.soul.debian.install(row.id);
     if (r && r.ok) toast(tr('programs.installedOk') + ' ' + (S.lang === 'ar' ? row.nameAr : row.name), 6000);
-    else toast(tr('programs.installedFail') + ': ' + (r ? String(r.text || '').slice(-200) : ''), 9000);
+    else { toast(tr('programs.installedFail') + ' · ' + (S.lang === 'ar' ? row.nameAr : row.name), 9000); showDetail(r ? r.text : ''); }
   } catch (e) {
-    toast(tr('programs.installedFail') + ': ' + String(e.message || e), 9000);
+    toast(tr('programs.installedFail'), 9000);
+    showDetail(String(e.message || e));
   } finally {
     S.debianBusy = null;
     if (btn) btn.classList.add('hidden');
@@ -682,6 +702,7 @@ async function refreshWsl() {
   if (!st || st.windows === false || st.error === 'not-windows') { card.classList.add('hidden'); return; }
   card.classList.remove('hidden');
   text.textContent = wslLines(st).join('\n');
+  showDetail(st.detail || '');
   if (st.debian) $('#btnWslSetup').classList.add('hidden');
   else $('#btnWslSetup').classList.remove('hidden');
   if (st.needsRestart || st.setupPending) $('#btnWslRestart').classList.remove('hidden');
@@ -885,7 +906,7 @@ function renderModels() {
           await window.soul.llama.start({});
           await refreshModels();
           updateMindState();
-        } catch (e) { toast(String(e.message || e)); }
+        } catch (e) { toast(tr('models.startFailed'), 7000); showDetail(String(e.message || e)); }
       },
     }),
     el('button', {
