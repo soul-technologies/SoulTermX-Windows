@@ -53,4 +53,52 @@ function interpretWsl(input) {
   return out;
 }
 
-module.exports = { interpretWsl };
+/**
+ * What stopped a registered distribution from booting. WSL says it in English and with an HResult, and
+ * pasting that into a sentence is what made the state line unreadable before.
+ */
+function classifyFailure(text) {
+  const t = String(text || '');
+  if (/HCS_E_HYPERV_NOT_INSTALLED|virtualization is not enabled|enablevirtualization|Virtual Machine Platform/i.test(t)) return 'virtualization';
+  if (/WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED|optional component is not enabled/i.test(t)) return 'wsl-not-enabled';
+  if (/WSL_E_DISTRO_NOT_FOUND|no such distribution|distribution .* not found/i.test(t)) return 'no-distro';
+  return '';
+}
+
+/** Windows' own answers about what a virtual machine needs. Each is true, false, or null (unreadable). */
+function parseVmPlatform(text) {
+  const t = String(text || '').trim();
+  if (/^1$/m.test(t)) return true;
+  if (/^[23]$/m.test(t)) return false;
+  if (/enabled/i.test(t)) return true;
+  if (/disabled|absent/i.test(t)) return false;
+  return null;
+}
+
+function parseVt(text) {
+  const t = String(text || '').trim();
+  if (/^true$/im.test(t)) return true;
+  if (/^false$/im.test(t)) return false;
+  return null;
+}
+
+/**
+ * The one thing that must happen next, from what Windows reported. The component comes first because
+ * it is the step the message itself names; firmware virtualization is the one only he can switch on.
+ */
+function deriveBlocker(input) {
+  const i = input || {};
+  const failure = classifyFailure(i.failure);
+  if (i.vmPlatform === false && i.vtEnabled === false) return 'both';
+  if (i.vmPlatform === false) return 'vm-platform';
+  if (i.vtEnabled === false) return 'virtualization';
+  if (failure === 'wsl-not-enabled') return 'wsl-not-enabled';
+  // Windows says both pieces are on, so its own "virtualization is not enabled" message cannot be
+  // repeated as the reason: only a hypervisor that is not running explains it, otherwise say so.
+  if (i.vmPlatform === true && i.vtEnabled === true) {
+    return failure === 'virtualization' && i.hypervisor === false ? 'virtualization' : 'unknown';
+  }
+  return failure === 'virtualization' ? 'virtualization' : 'unknown';
+}
+
+module.exports = { interpretWsl, classifyFailure, parseVmPlatform, parseVt, deriveBlocker };

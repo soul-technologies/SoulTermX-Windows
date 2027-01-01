@@ -115,6 +115,8 @@ button.link { background: none; border: 0; color: var(--mint); text-decoration: 
 .statusText { font-size: 13.5px; }
 .step .pill { background: #10202a; border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; color: var(--mint); font-family: var(--mono); font-size: 12.5px; }
 #wslText { white-space: pre-line; overflow-wrap: anywhere; }
+.cmdRow { display: flex; gap: 8px; align-items: center; margin: 8px 0 4px; }
+.cmdRow code { flex: 1; font-family: var(--mono); font-size: 13px; background: #0a1219; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; user-select: all; direction: ltr; text-align: left; }
 .toolOut {
   align-self: stretch; font-family: var(--mono); font-size: 13px; line-height: 1.55; color: #b8cbdb;
   background: #0a1219; border: 1px solid var(--line); border-radius: 10px;

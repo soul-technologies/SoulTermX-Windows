@@ -1,5 +1,23 @@
 # SoulTerm X for Windows - release notes
 
+## 1.0.8
+
+### بالعربي
+
+**ديبيان اتسطبت بس مش قادرة تشتغل - والتطبيق بقى يقول السبب.** على جهازك ديبيان بتنزل وتتسجل، وبعدها ويندوز بيرفض يشغّلها لأن مكوّن Virtual Machine Platform مقفول والـ virtualization في البايوس. الكارت بقى بيقول ده بالعربي، والأمر اللي تشغّله في سطر لوحده بزر "انسخ".
+
+**السبب بيتحدد من ويندوز نفسه، مش بالتخمين.** التطبيق بيسأل ويندوز عن مكوّن Virtual Machine Platform وعن الـ virtualization في المعالج، وبيجرّب يشغّل ديبيان فعلاً. لو الاتنين شغالين وديبيان برضه مش بتقوم، بيقول إنه مش عارف السبب بدل ما يخمّن.
+
+**زرار التجهيز مابيعيدش التنزيل.** لو ديبيان متسطبة ومش قادرة تشتغل، الزرار بيقول الخطوة الناقصة على طول.
+
+### English
+
+**Debian installs but cannot start - and the app now says why.** On his machine the distribution downloads and registers, then Windows refuses to boot it because the Virtual Machine Platform component is off and firmware virtualization is off. The card says that in Arabic, with the command to run on its own line and a Copy button.
+
+**The cause comes from Windows, not a guess.** The app reads the Virtual Machine Platform state and the processor's virtualization flag, and it really tries to run Debian. If Windows reports both on and Debian still will not start, it says the cause is unclear instead of picking one.
+
+**The setup button does not re-download.** When Debian is registered but cannot run, the button reports the missing step straight away.
+
 ## 1.0.7
 
 ### بالعربي

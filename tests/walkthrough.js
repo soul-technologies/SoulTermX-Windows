@@ -209,6 +209,43 @@ module.exports = function walkthrough({ getWin, outDir }) {
     }
     // Every code the main process can answer with must have a sentence in both languages.
     const resultKeys = await wc.executeJavaScript(`(() => { const codes = ['ready','restart-needed','declined','failed','manual','already','cancelled']; const missing = codes.filter((c) => !WSL_RESULT[c] || tr(WSL_RESULT[c]) === WSL_RESULT[c]); return { codes: codes.length, missing }; })()`);
+    await wc.executeJavaScript(`document.querySelector('.navItem[data-tab="programs"]').click()`);
+    await new Promise((r) => setTimeout(r, 1200));
+    // 1.0.8: a registered Debian that cannot boot must say which Windows piece is missing, never "ready".
+    const blockerCheck = await wc.executeJavaScript(`(() => {
+      const base = { windows: true, build: 19045, enabled: true, defaultVersion: 2, debian: true, debianRuns: false,
+        distros: [{ name: 'Debian', state: 'Stopped', version: '2' }], emptyDistros: false, error: '', setupPending: false, debianIncomplete: [] };
+      const vm = wslLines(Object.assign({}, base, { blocker: 'vm-platform', blockerCommand: 'wsl.exe --install --no-distribution' })).join(' | ');
+      const vt = wslLines(Object.assign({}, base, { blocker: 'virtualization' })).join(' | ');
+      const both = wslLines(Object.assign({}, base, { blocker: 'both', blockerCommand: 'wsl.exe --install --no-distribution' })).join(' | ');
+      const okState = wslLines(Object.assign({}, base, { debianRuns: true, blocker: '' })).join(' | ');
+      const unk = wslLines(Object.assign({}, base, { debianRuns: null })).join(' | ');
+      return {
+        vm: { says: vm.indexOf(tr('wsl.blockVm')) >= 0, fix: vm.indexOf(tr('wsl.fixVm')) >= 0, notReady: vm.indexOf(tr('wsl.debianReady')) < 0, clean: vm.indexOf('HCS_') < 0 },
+        vt: { says: vt.indexOf(tr('wsl.blockVt')) >= 0, fix: vt.indexOf(tr('wsl.fixVt')) >= 0, notReady: vt.indexOf(tr('wsl.debianReady')) < 0 },
+        both: { says: both.indexOf(tr('wsl.blockBoth')) >= 0, fix: both.indexOf(tr('wsl.fixBoth')) >= 0 },
+        ready: { says: okState.indexOf(tr('wsl.debianReady')) >= 0, noBlocker: okState.indexOf(tr('wsl.regNotRunnable')) < 0 },
+        unknown: { says: unk.indexOf(tr('wsl.debianUnconfirmed')) >= 0 },
+      };
+    })()`);
+    // The command must sit on its own line with a copy button, not inside a sentence.
+    await wc.executeJavaScript(`(() => {
+      const st = { windows: true, build: 19045, enabled: true, defaultVersion: 2, debian: true, debianRuns: false,
+        blocker: 'vm-platform', blockerCommand: 'wsl.exe --install --no-distribution', distros: [{ name: 'Debian', state: 'Stopped', version: '2' }],
+        emptyDistros: false, error: '', setupPending: false, debianIncomplete: [] };
+      window.__st = st;
+      document.querySelector('#wslCard').classList.remove('hidden');
+      document.querySelector('#wslText').textContent = wslBlock(st, null);
+      document.querySelector('#wslCmd').textContent = st.blockerCommand;
+      document.querySelector('#wslCmdRow').classList.remove('hidden');
+      return true;
+    })()`);
+    await wc.executeJavaScript(`(() => { let el = document.querySelector('#wslCard'); while (el) { if (el.scrollHeight > el.clientHeight + 10) el.scrollTop = 0; el = el.parentElement; } document.querySelector('#wslCard').scrollIntoView({ block: 'start' }); return true; })()`);
+    await new Promise((r) => setTimeout(r, 600));
+    const cmdRowCheck = await wc.executeJavaScript(`({ text: document.querySelector('#wslCmd').textContent, visible: !document.querySelector('#wslCmdRow').classList.contains('hidden'), copyBtn: !!document.querySelector('#btnWslCopy') })`);
+    await new Promise((r) => setTimeout(r, 500));
+    fs.writeFileSync(path.join(dir, 'wsl-blocked.png'), (await wc.capturePage()).toPNG());
+    shots.push(path.join(dir, 'wsl-blocked.png'));
     // Render his state in the card and photograph it, so the line is judged from pixels, not strings.
     await wc.executeJavaScript(`document.querySelector('.navItem[data-tab="programs"]').click()`);
     await new Promise((r) => setTimeout(r, 1200));
@@ -271,6 +308,8 @@ module.exports = function walkthrough({ getWin, outDir }) {
       wslTextCheck,
       wslShot,
       pressCheck,
+      blockerCheck,
+      cmdRowCheck,
       resultKeys,
       convCheck,
       at: new Date().toISOString(),

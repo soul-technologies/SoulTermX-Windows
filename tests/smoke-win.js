@@ -83,6 +83,31 @@ child.on('close', (code) => {
   console.log(stdout.trim());
   // The WSL verdict is the thing he reported broken twice: prove the rules against his machine's real
   // answers (feature on, no distribution, exit code 1) and against the machine running this test.
+  // The failure rules are pure, so they are checked on every platform with his exact error text.
+  {
+    const w = require(path.join(root, 'src', 'main', 'wslparse.js'));
+    const his = 'Installing: Debian GNU/Linux\nWSL2 is unable to start since virtualization is not enabled on this machine.\nError code: Wsl/InstallDistro/Service/RegisterDistro/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED';
+    if (w.classifyFailure(his) !== 'virtualization') problems.push('his virtualization error was not recognised');
+    if (w.parseVmPlatform('2') !== false || w.parseVmPlatform('1') !== true) problems.push('the Virtual Machine Platform state was misread');
+    if (w.parseVt('True') !== true || w.parseVt('False') !== false) problems.push('the firmware virtualization flag was misread');
+    if (w.deriveBlocker({ vmPlatform: false, vtEnabled: true, failure: his }) !== 'vm-platform') problems.push('component-off was not chosen first');
+    if (w.deriveBlocker({ vmPlatform: true, vtEnabled: false, failure: his }) !== 'virtualization') problems.push('bios-off was not recognised');
+    if (w.deriveBlocker({ vmPlatform: false, vtEnabled: false, failure: his }) !== 'both') problems.push('both-off was not recognised');
+    if (w.deriveBlocker({ vmPlatform: true, vtEnabled: true, hypervisor: true, failure: his }) !== 'unknown') problems.push('an unexplained failure was given a guess');
+    if (w.deriveBlocker({ vmPlatform: true, vtEnabled: true, hypervisor: false, failure: his }) !== 'virtualization') problems.push('a hypervisor that is not running was not recognised');
+    if (w.deriveBlocker({ vmPlatform: null, vtEnabled: null, failure: his }) !== 'virtualization') problems.push('with unreadable flags the error text was ignored');
+    const bc = report.blockerCheck;
+    if (!bc) problems.push('the blocked-Debian card was not checked');
+    else {
+      if (!bc.vm.says || !bc.vm.fix || !bc.vm.notReady || !bc.vm.clean) problems.push('component-off card is wrong: ' + JSON.stringify(bc.vm));
+      if (!bc.vt.says || !bc.vt.fix || !bc.vt.notReady) problems.push('bios-off card is wrong: ' + JSON.stringify(bc.vt));
+      if (!bc.both.says || !bc.both.fix) problems.push('both-off card is wrong');
+      if (!bc.ready.says || !bc.ready.noBlocker) problems.push('a working Debian is not reported ready');
+      if (!bc.unknown.says) problems.push('an unconfirmed Debian is not reported honestly');
+    }
+    const cr = report.cmdRowCheck;
+    if (!cr || !cr.visible || cr.text !== 'wsl.exe --install --no-distribution' || !cr.copyBtn) problems.push('the command is not on its own line with a copy button: ' + JSON.stringify(cr));
+  }
   if (process.platform === 'win32') {
     const { interpretWsl } = require(path.join(root, 'src', 'main', 'wslparse.js'));
     const hisStatus = 'Default Version: 2\r\n\r\nWindows Subsystem for Linux has no installed distributions.\r\nDistributions can be installed by visiting the Microsoft Store:\r\nhttps://aka.ms/wslstore\r\n';

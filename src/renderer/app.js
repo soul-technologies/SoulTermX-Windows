@@ -648,8 +648,23 @@ function showDetail(text) {
 }
 
 /** The WSL state in plain words: what is on, what is missing, and why if a command failed. */
+const WSL_BLOCK = {
+  'vm-platform': ['wsl.blockVm', 'wsl.fixVm'],
+  virtualization: ['wsl.blockVt', 'wsl.fixVt'],
+  both: ['wsl.blockBoth', 'wsl.fixBoth'],
+  'wsl-not-enabled': ['wsl.blockVm', 'wsl.fixVm'],
+  unknown: ['wsl.blockUnknown', 'wsl.fixBoth'],
+};
+
+/** Why a registered Debian cannot run, and the one step that unblocks it. */
+function wslBlockerLines(st) {
+  const pair = WSL_BLOCK[(st && st.blocker) || 'unknown'] || WSL_BLOCK.unknown;
+  return [tr('wsl.regNotRunnable') + ' ' + tr(pair[0]), tr(pair[1]), tr('wsl.recheck')];
+}
+
 const WSL_RESULT = {
   ready: 'wsl.resReady',
+  blocked: 'wsl.resBlocked',
   'restart-needed': 'wsl.resRestart',
   declined: 'wsl.resDeclined',
   failed: 'wsl.resFailed',
@@ -681,8 +696,16 @@ function wslLines(st) {
   if (st.defaultVersion) lines.push(tr('wsl.version') + ': ' + st.defaultVersion);
   // When the verdict line already said Debian is missing, it is not repeated.
   const alreadySaid = st.enabled && !hasDistros && !st.debian;
-  if (st.debian) lines.push(tr('wsl.debianReady'));
-  else if (!alreadySaid) lines.push(tr('wsl.debianMissing'));
+  if (st.debian && st.debianRuns === false) {
+    // Installed is not the same as working: say which Windows piece is missing.
+    lines.push(...wslBlockerLines(st));
+  } else if (st.debian && st.debianRuns === null) {
+    lines.push(tr('wsl.debianUnconfirmed'));
+  } else if (st.debian) {
+    lines.push(tr('wsl.debianReady'));
+  } else if (!alreadySaid) {
+    lines.push(tr('wsl.debianMissing'));
+  }
   if (!st.debian) lines.push(tr('wsl.nextSetup'));
   if (st.setupPending) lines.push(tr('wsl.restartStillPending'));
   if (st.debianIncomplete && st.debianIncomplete.length) {
@@ -729,6 +752,13 @@ async function refreshWsl() {
     // The answer to the last press stays on screen above the state: a press that silently turns back
     // into the same picture is the exact complaint this fixes.
     text.textContent = wslBlock(st, S.wslNote);
+    // The command lives on its own line with a copy button: it is meant to be run, not retyped.
+    const cmd = st.blockerCommand || '';
+    const row = $('#wslCmdRow');
+    if (row) {
+      $('#wslCmd').textContent = cmd;
+      row.classList.toggle('hidden', !cmd);
+    }
     // The detail of the last press wins over the state's own detail, so an error stays readable.
     if (!S.wslNote) showDetail(st.detail || '');
     if (st.debian) $('#btnWslSetup').classList.add('hidden');
@@ -750,8 +780,9 @@ $('#btnWslSetup').addEventListener('click', async () => {
   text.textContent = S.wslNote;
   try {
     const r = await window.soul.wsl.setup();
-    const key = WSL_RESULT[(r && r.code) || 'failed'] || 'wsl.resFailed';
-    S.wslNote = tr(key);
+    const code = (r && r.code) || 'failed';
+    const key = WSL_RESULT[code] || 'wsl.resFailed';
+    S.wslNote = code === 'blocked' ? wslBlockerLines(r).join('\n') : tr(key);
     if (r && r.command) S.wslNote += '\n' + tr('wsl.runManual') + '\n' + r.command;
     if (r && r.detail) showDetail(r.detail);
     if (r && r.restart) $('#btnWslRestart').classList.remove('hidden');
@@ -763,6 +794,12 @@ $('#btnWslSetup').addEventListener('click', async () => {
     $('#btnWslStop').classList.add('hidden');
   }
   refreshWsl();
+});
+$('#btnWslCopy').addEventListener('click', async () => {
+  const cmd = ($('#wslCmd').textContent || '').trim();
+  if (!cmd) return;
+  try { await navigator.clipboard.writeText(cmd); toast(tr('wsl.copied'), 2500); }
+  catch (e) { toast(tr('wsl.copyFailed'), 4000); }
 });
 $('#btnWslStop').addEventListener('click', async () => {
   S.wslNote = tr('wsl.resCancelled');

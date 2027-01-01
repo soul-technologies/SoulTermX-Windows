@@ -14,7 +14,7 @@ const { spawn } = require('child_process');
 
 const { Store } = require('./store');
 const tools = require('./tools');
-const { interpretWsl } = require('./wslparse');
+const { interpretWsl, parseVmPlatform, parseVt, deriveBlocker } = require('./wslparse');
 const { Llama } = require('./llama');
 const { Models } = require('./models');
 const { Agent } = require('./agent');
@@ -188,6 +188,11 @@ async function wslState() {
     distros: [],
     debian: false,
     emptyDistros: false,
+    debianRuns: null,
+    blocker: '',
+    blockerCommand: '',
+    vmPlatform: null,
+    vtEnabled: null,
     error: '',
     detail: '',
     setupPending: !!store.get('wslRestartPending', false),
@@ -214,8 +219,31 @@ async function wslState() {
   const hasTable = /NAME\s+STATE\s+VERSION/i.test(lOut);
   base.debian = base.distros.some((d) => /debian/i.test(d.name));
   if (base.debian && base.setupPending) { store.set('wslRestartPending', false); base.setupPending = false; }
+  // A registered distribution is not a working one: on this machine Debian installed and then failed to
+  // boot because Windows had no virtual machine to give it. Only a real run answers that.
+  if (base.debian) {
+    const distro = (base.distros.find((d) => /debian/i.test(d.name)) || {}).name;
+    const probe = await runWslCommand(['-d', distro, '-e', '/bin/echo', 'ok'], 60000);
+    if (probe.code === 0) {
+      base.debianRuns = true;
+    } else if (probe.code === 124) {
+      base.debianRuns = null;
+      base.probeDetail = probe.out;
+    } else {
+      base.debianRuns = false;
+      base.probeDetail = probe.out;
+      const vmp = await tools.runShell("Get-CimInstance Win32_OptionalFeature -Filter \"Name='VirtualMachinePlatform'\" | Select-Object -ExpandProperty InstallState", { shell: 'powershell', timeout: 20000 });
+      base.vmPlatform = parseVmPlatform(vmp.out);
+      const vt = await tools.runShell('(Get-CimInstance Win32_Processor | Select-Object -First 1).VirtualizationFirmwareEnabled', { shell: 'powershell', timeout: 20000 });
+      base.vtEnabled = parseVt(vt.out);
+      const hv = await tools.runShell('(Get-CimInstance Win32_ComputerSystem).HypervisorPresent', { shell: 'powershell', timeout: 20000 });
+      base.hypervisor = parseVt(hv.out);
+      base.blocker = deriveBlocker({ vmPlatform: base.vmPlatform, vtEnabled: base.vtEnabled, hypervisor: base.hypervisor, failure: probe.out });
+      base.blockerCommand = base.blocker === 'vm-platform' || base.blocker === 'both' ? 'wsl.exe --install --no-distribution' : '';
+    }
+  }
   // The detail box keeps both real answers, whatever their exit codes: that is the evidence behind the line.
-  base.detail = cleanOut([sOut, hasTable ? '' : lOut].filter(Boolean).join('\n'), 900);
+  base.detail = cleanOut([sOut, hasTable ? '' : lOut, base.probeDetail || ''].filter(Boolean).join('\n'), 1200);
   return base;
 }
 
@@ -250,7 +278,14 @@ function runWslCommand(args, timeout) {
  */
 async function wslSetupRun() {
   const before = await wslState();
-  if (before.debian) return { ok: true, code: 'already', restart: false, state: before, detail: '' };
+  if (before.debian) {
+    // Installing again would download the same distribution and fail the same way: the blocker is in
+    // Windows, not in the download.
+    if (before.debianRuns === false) {
+      return { ok: false, code: 'blocked', blocker: before.blocker, restart: false, state: before, detail: before.detail, command: before.blockerCommand };
+    }
+    return { ok: true, code: 'already', restart: false, state: before, detail: '' };
+  }
   let detail = '';
 
   // WSL is already on: installing a distribution needs no administrator rights, so there is no UAC
@@ -259,14 +294,20 @@ async function wslSetupRun() {
     const first = await runWslCommand(['--install', '-d', 'Debian', '--no-launch'], 25 * 60 * 1000);
     detail = first.out;
     let after = await wslState();
-    if (after.debian) return { ok: true, code: 'ready', restart: false, state: after, detail };
+    if (after.debian && after.debianRuns !== false) return { ok: true, code: 'ready', restart: false, state: after, detail };
+    if (after.debian && after.debianRuns === false) {
+      return { ok: false, code: 'blocked', blocker: after.blocker, restart: false, state: after, detail: cleanOut(detail + '\n' + (after.probeDetail || ''), 1200), command: after.blockerCommand };
+    }
     if (first.code === 124) return { ok: false, code: 'cancelled', restart: false, state: after, detail };
     // Older inbox wsl.exe has no --no-launch: ask again the plain way rather than stopping.
     if (/unknown|unrecognized|invalid|not a valid|Invalid command line option|--no-launch/i.test(detail)) {
       const second = await runWslCommand(['--install', '-d', 'Debian'], 25 * 60 * 1000);
       detail = cleanOut(detail + '\n' + second.out, 1200);
       after = await wslState();
-      if (after.debian) return { ok: true, code: 'ready', restart: false, state: after, detail };
+      if (after.debian && after.debianRuns !== false) return { ok: true, code: 'ready', restart: false, state: after, detail };
+      if (after.debian && after.debianRuns === false) {
+        return { ok: false, code: 'blocked', blocker: after.blocker, restart: false, state: after, detail: cleanOut(detail + '\n' + (after.probeDetail || ''), 1200), command: after.blockerCommand };
+      }
       if (second.code === 124) return { ok: false, code: 'cancelled', restart: false, state: after, detail };
     }
     if (/restart|reboot/i.test(detail)) {

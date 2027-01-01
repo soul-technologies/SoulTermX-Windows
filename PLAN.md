@@ -260,3 +260,9 @@ Open follow-ups if he wants them:
 - Verdict fixed: wslparse.js reads what wsl.exe answers (status block, "no installed distributions")
   instead of the exit code; the default-distro asterisk no longer eats the distribution name.
 - Local smoke green (8 shots, includes wsl-his-state.png). Waiting on the token go-ahead to build/publish.
+- 1.0.7 SHIPPED: commit eafe730, tag v1.0.7, CI #35 green (3m29s).
+  https://github.com/soul-technologies/SoulTermX-Windows-Releases/releases/tag/v1.0.7
+  zip 162,968,101 bytes, sha256 58f344411ae5bac951fbcd2eb0f332a460ff18f5d7b0e914a08984aedc0f9a99
+  Verified anonymously: latest = v1.0.7, both assets, full download hash matches version.json.
+  Token soultermx-107-build deleted; API with it returns 401.
+- Smoke note: the walkthrough no longer presses setup on win32 (it would really install Debian on the runner).
