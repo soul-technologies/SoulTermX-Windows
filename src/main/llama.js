@@ -259,6 +259,8 @@ class Llama {
       max_tokens: maxTokens,
       stream: false,
       cache_prompt: true,
+      // Qwen 3.5 templates open a thinking block by default; the mind speaks in one JSON object.
+      chat_template_kwargs: { enable_thinking: false },
     };
     if (stop) body.stop = stop;
     if (tools && tools.length) {
