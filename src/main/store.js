@@ -24,7 +24,7 @@ const DEFAULTS = {
   threads: 0,                 // 0 = pick from the CPU count
   ctx: 4096,
   onboardingDone: false,
-  updateRepo: 'soul-technologies/SoulTermX-Windows',
+  updateRepo: 'soul-technologies/SoulTermX-Windows-Releases',
   lastUpdateCheck: '',
 };
 

@@ -56,6 +56,13 @@ child.on('close', (code) => {
     if (!report.models || !report.models.models || report.models.models.length < 3) problems.push('the model catalogue did not load');
   }
   console.log(stdout.trim());
+  // Every catalogue id must exist in winget before a build ships: a guessed id would fail in front
+  // of him, or install the wrong thing.
+  if (process.platform === 'win32' && !problems.length) {
+    const idCheck = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'winget-ids.js'), '--json', path.join(outDir, 'winget-ids.json')], { encoding: 'utf8', timeout: 15 * 60 * 1000 });
+    console.log(String(idCheck.stdout || '').slice(-4000));
+    if (idCheck.status !== 0) problems.push('the winget catalogue check failed (see winget-ids.json)');
+  }
   if (stderr.trim()) console.error(stderr.trim().slice(-3000));
   if (problems.length) {
     console.error('\nSMOKE FAILED:\n- ' + problems.join('\n- '));

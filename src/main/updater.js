@@ -14,7 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { httpsGet, download } = require('./llama');
+const { httpsGet, download, sha256File } = require('./llama');
 
 const API = 'https://api.github.com';
 
@@ -48,6 +48,19 @@ async function apiGet(urlPath, token) {
   return JSON.parse(raw);
 }
 
+async function apiGetJson(url, token) {
+  const headers = { 'User-Agent': 'SoulTermX-Windows', Accept: 'application/vnd.github+json' };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const res = await httpsGet(url, { headers });
+  let raw = '';
+  await new Promise((resolve) => {
+    res.on('data', (d) => { raw += d; });
+    res.on('end', resolve);
+  });
+  if (res.statusCode >= 400) throw new Error('manifest answered ' + res.statusCode);
+  return JSON.parse(raw);
+}
+
 class Updater {
   constructor(opts) {
     this.version = opts.version;
@@ -58,18 +71,38 @@ class Updater {
   }
 
   repo() {
-    return this.store.get('updateRepo', 'soul-technologies/SoulTermX-Windows');
+    return this.store.get('updateRepo', 'soul-technologies/SoulTermX-Windows-Releases');
   }
 
   async check() {
     const repo = this.repo();
     const token = this.store.get('updateToken', '');
-    const rel = await apiGet('/repos/' + repo + '/releases/latest', token);
+    let rel;
+    try {
+      rel = await apiGet('/repos/' + repo + '/releases/latest', token);
+    } catch (e) {
+      // A feed with nothing published yet is not an error: it is simply no update.
+      if (e && e.status === 404 && !token) {
+        this.store.set('lastUpdateCheck', new Date().toISOString());
+        return {
+          repo, current: this.version, latest: this.version, newer: false, empty: true,
+          notes: '', asset: null, page: 'https://github.com/' + repo + '/releases',
+          checkedAt: new Date().toISOString(),
+        };
+      }
+      throw e;
+    }
     const tag = rel.tag_name || rel.name || '';
     const asset = (rel.assets || []).find((a) => /\.zip$/i.test(a.name)) || (rel.assets || [])[0];
+    const manifestAsset = (rel.assets || []).find((a) => /^version\.json$/i.test(a.name));
+    let manifest = null;
+    if (manifestAsset) {
+      try { manifest = await apiGetJson(manifestAsset.browser_download_url || manifestAsset.url, token); } catch (_) { manifest = null; }
+    }
     const result = {
       repo,
       current: this.version,
+      manifest,
       latest: tag.replace(/^v/i, ''),
       newer: cmpVersion(tag, this.version) > 0,
       notes: (rel.body || '').slice(0, 2000),
@@ -97,6 +130,15 @@ class Updater {
       expectBytes: info.asset.size,
       onProgress: (p) => this.onProgress({ phase: 'update-download', got: p.got, total: p.total }),
     });
+    // A manifest with a sha256 is the only way to be sure the file is the one that was published.
+    const want = info && info.manifest && info.manifest.sha256 ? String(info.manifest.sha256).toLowerCase() : '';
+    if (want) {
+      const got = await sha256File(target);
+      if (got.toLowerCase() !== want) {
+        try { fs.rmSync(target, { force: true }); } catch (_) { /* ignore */ }
+        throw new Error('the downloaded update did not match its checksum, so it was deleted');
+      }
+    }
     return target;
   }
 

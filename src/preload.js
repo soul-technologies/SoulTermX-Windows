@@ -58,8 +58,13 @@ contextBridge.exposeInMainWorld('soul', {
   programs: {
     list: () => call('programs:list'),
     launch: (target) => call('programs:launch', target),
+    install: (id) => call('programs:install', id),
     add: (name, path) => call('programs:add', name, path),
     remove: (id) => call('programs:remove', id),
+  },
+  wsl: {
+    state: () => call('wsl:state'),
+    setup: () => call('wsl:setup'),
   },
   log: {
     list: (n) => call('log:list', n),
@@ -77,6 +82,8 @@ contextBridge.exposeInMainWorld('soul', {
     chooseFile: () => call('app:chooseFile'),
     quit: () => call('app:quit'),
     restart: () => call('app:restart'),
+    restartWindows: (seconds) => call('app:restartWindows', seconds),
+    cancelRestart: () => call('app:cancelRestart'),
   },
   onEvent: (cb) => {
     const listener = (_e, payload) => cb(payload);

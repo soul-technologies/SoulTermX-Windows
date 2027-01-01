@@ -1,21 +1,24 @@
 'use strict';
 /**
- * The graphical programs he actually uses, found on this machine and launched without a terminal.
+ * The programs on this machine and the ones he can install from inside the app.
  *
- * Detection is honest: a program is only "installed" when its file is really there (or, for the Linux
- * side, when WSL answers with a path). Anything else is greyed out with the reason, never a button
- * that fails when he taps it.
+ * One list drives everything: the screen, the search box, and the installer. A program is only
+ * "installed" when it is really there - its file found, or winget listing its id. Anything else is
+ * shown with the reason, never a button that fails when he taps it.
  *
- * Nothing here ever asks for administrator rights. If a program needs elevation to start, it will
- * prompt on its own; the app does not pre-elevate anything.
+ * Installing is winget's own work, run as him. Windows decides whether an installer needs
+ * elevation: if it does, the UAC prompt appears and he answers it there. The app never elevates
+ * itself, and it never pretends an install succeeded.
  */
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
+const { CATALOG, GROUPS, find } = require('./catalog');
 
 const IS_WIN = process.platform === 'win32';
+const INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
 
 function expand(p) {
   return String(p || '')
@@ -23,54 +26,10 @@ function expand(p) {
     .replace(/^~/, os.homedir());
 }
 
-/** The three he asked for, each with the places Windows actually puts it. */
-const CURATED = [
-  {
-    id: 'wireshark',
-    name: 'Wireshark',
-    nameAr: 'وايرشارك',
-    whatAr: 'تحليل الباكيتات على الشبكة.',
-    whatEn: 'Packet capture and analysis.',
-    paths: [
-      'C:\\Program Files\\Wireshark\\Wireshark.exe',
-      'C:\\Program Files (x86)\\Wireshark\\Wireshark.exe',
-    ],
-    where: 'Wireshark.exe',
-    download: 'https://www.wireshark.org/download.html',
-  },
-  {
-    id: 'burp',
-    name: 'Burp Suite',
-    nameAr: 'بيرب سويت',
-    whatAr: 'اختبار تطبيقات الويب واعتراض الطلبات.',
-    whatEn: 'Web app testing and request interception.',
-    paths: [
-      'C:\\Program Files\\BurpSuiteCommunity\\BurpSuiteCommunity.exe',
-      'C:\\Program Files\\BurpSuiteProfessional\\BurpSuiteProfessional.exe',
-      '%LOCALAPPDATA%\\Programs\\BurpSuiteCommunity\\BurpSuiteCommunity.exe',
-      '%LOCALAPPDATA%\\Programs\\BurpSuiteProfessional\\BurpSuiteProfessional.exe',
-      '%LOCALAPPDATA%\\BurpSuite\\BurpSuiteCommunity.exe',
-    ],
-    where: 'BurpSuiteCommunity.exe',
-    download: 'https://portswigger.net/burp/communitydownload',
-  },
-  {
-    id: 'nmap',
-    name: 'Nmap',
-    nameAr: 'إن ماب',
-    whatAr: 'فحص الشبكة والمنافذ من جوه ديبيان.',
-    whatEn: 'Network and port scanning, through Debian.',
-    paths: ['C:\\Program Files (x86)\\Nmap\\nmap.exe', 'C:\\Program Files\\Nmap\\nmap.exe'],
-    where: 'nmap.exe',
-    wsl: 'nmap',
-    download: 'https://nmap.org/download',
-  },
-];
-
 function whereIs(exe) {
   return new Promise((resolve) => {
     if (!IS_WIN) return resolve('');
-    execFile('where.exe', [exe], { timeout: 5000 }, (err, stdout) => {
+    execFile('where.exe', [exe], { timeout: 6000 }, (err, stdout) => {
       if (err) return resolve('');
       const first = String(stdout).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
       resolve(first || '');
@@ -92,170 +51,215 @@ function wslWhich(cmd) {
   });
 }
 
-async function resolveEntry(entry) {
-  for (const raw of entry.paths || []) {
-    const p = expand(raw);
-    if (p && fs.existsSync(p)) return { how: 'path', target: p };
-  }
-  if (entry.where) {
-    const found = await whereIs(entry.where);
-    if (found) return { how: 'path', target: found };
-  }
-  if (entry.wsl) {
-    const found = await wslWhich(entry.wsl);
-    if (found) return { how: 'wsl', target: entry.wsl, where: found };
-  }
-  return null;
+function run(cmd, args, opts = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { windowsHide: true, cwd: opts.cwd || os.homedir() });
+    let out = '';
+    let done = false;
+    const finish = (code) => { if (done) return; done = true; clearTimeout(timer); resolve({ code, out }); };
+    const timer = setTimeout(() => { try { child.kill(); } catch (_) { /* gone */ } finish(124); }, opts.timeout || 20000);
+    child.stdout.on('data', (d) => { out += d.toString(); });
+    child.stderr.on('data', (d) => { out += d.toString(); });
+    child.on('error', (e) => { out += String(e.message); finish(127); });
+    child.on('close', (code) => finish(code == null ? 0 : code));
+  });
+}
+
+/** winget's own export is the reliable list of package ids on this machine. */
+async function wingetInstalledIds() {
+  if (!IS_WIN) return { available: false, ids: [] };
+  const ver = await run('winget.exe', ['--version'], { timeout: 15000 });
+  if (ver.code !== 0) return { available: false, ids: [], why: 'winget is not on this machine' };
+  const out = path.join(os.tmpdir(), 'soultermx-winget-' + Date.now() + '.json');
+  const exp = await run('winget.exe', ['export', '-o', out, '--accept-source-agreements'], { timeout: 60000 });
+  let ids = [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(out, 'utf8'));
+    ids = (parsed.Sources || []).reduce((acc, s) => acc.concat((s.Packages || []).map((p) => String(p.PackageIdentifier || '').toLowerCase())), []);
+  } catch (_) { /* an empty or missing export just means no ids */ }
+  try { fs.rmSync(out, { force: true }); } catch (_) { /* ignore */ }
+  return { available: true, ids, version: (ver.out || '').trim(), exportCode: exp.code };
 }
 
 class Programs {
   constructor(opts) {
     this.store = opts.store;
     this.onLog = opts.onLog || (() => {});
+    this.onProgress = opts.onProgress || (() => {});
+    this.wingetCache = null;
+    this.wingetAt = 0;
+    this.installing = null;
   }
 
-  /** Curated entries plus whatever he added himself, each with a real installed/missing answer. */
-  async list() {
-    const now = Date.now();
-    if (this._cache && now - this._cacheAt < 30000) return this._cache;
-    const fresh = await this.detect();
-    this._cache = fresh;
-    this._cacheAt = now;
-    return fresh;
+  custom() {
+    const list = this.store.get('customPrograms', []);
+    return Array.isArray(list) ? list : [];
   }
 
-  async detect() {
-    const out = [];
-    for (const entry of CURATED) {
-      const found = await resolveEntry(entry);
-      out.push({
+  /** Everything on the screen: the catalogue with a real installed answer, plus his own entries. */
+  async list(opts = {}) {
+    const fresh = opts.refresh === true || !this.wingetCache || (Date.now() - this.wingetAt > 5 * 60 * 1000);
+    if (fresh) {
+      this.wingetCache = await wingetInstalledIds();
+      this.wingetAt = Date.now();
+    }
+    const installedIds = new Set(this.wingetCache.ids || []);
+    const rows = [];
+    for (const entry of CATALOG) {
+      let found = '';
+      if (entry.exe) found = await whereIs(entry.exe);
+      if (!found && entry.wsl && IS_WIN) {
+        const w = await wslWhich(entry.wsl);
+        if (w) found = 'wsl:' + entry.wsl;
+      }
+      const byWinget = installedIds.has(entry.id.toLowerCase());
+      rows.push({
         id: entry.id,
+        wingetId: entry.id,
         name: entry.name,
         nameAr: entry.nameAr,
         whatAr: entry.whatAr,
         whatEn: entry.whatEn,
-        download: entry.download,
+        group: entry.group,
+        groupAr: GROUPS[entry.group].ar,
+        groupEn: GROUPS[entry.group].en,
+        installed: !!(found || byWinget),
+        how: found ? (found.startsWith('wsl:') ? 'wsl' : 'path') : (byWinget ? 'winget' : ''),
+        target: found && !found.startsWith('wsl:') ? found : (found || ''),
+        admin: entry.admin || 'maybe',
+        sizeMb: entry.sizeMb || 0,
         curated: true,
-        installed: !!found,
-        target: found ? found.target : '',
-        how: found ? found.how : '',
-        note: found ? '' : (entry.wsl ? 'not-installed' : 'not-installed'),
+        canInstall: !!this.wingetCache.available,
       });
     }
-    const custom = this.store.get('programs', []) || [];
-    for (const c of custom) {
-      const exists = !!(c.path && fs.existsSync(expand(c.path)));
-      out.push({
-        id: c.id,
-        name: c.name,
-        nameAr: c.name,
-        whatAr: 'برنامج ضفته إنت.',
-        whatEn: 'A program you added.',
-        curated: false,
-        installed: exists,
-        target: c.path,
+    for (const p of this.custom()) {
+      const exists = p.path && fs.existsSync(expand(p.path));
+      rows.push({
+        id: p.id,
+        wingetId: '',
+        name: p.name,
+        nameAr: p.name,
+        whatAr: '',
+        whatEn: '',
+        group: 'custom',
+        groupAr: 'برامجك',
+        groupEn: 'Yours',
+        installed: !!exists,
         how: exists ? 'path' : '',
+        target: expand(p.path || ''),
+        admin: 'maybe',
+        sizeMb: 0,
+        curated: false,
+        canInstall: false,
         note: exists ? '' : 'missing-path',
       });
     }
-    return out;
+    return {
+      rows,
+      winget: { available: !!this.wingetCache.available, version: this.wingetCache.version || '', why: this.wingetCache.why || '' },
+      installing: this.installing,
+    };
+  }
+
+  async install(id) {
+    const entry = find(id);
+    if (!entry) throw new Error('that program is not in the catalogue');
+    if (!this.wingetCache || !this.wingetCache.available) {
+      const w = await wingetInstalledIds();
+      this.wingetCache = w;
+      this.wingetAt = Date.now();
+      if (!w.available) throw new Error('winget is not on this machine, so nothing can be installed from here');
+    }
+    if (this.installing) throw new Error('an install is already running: ' + this.installing);
+    const args = [
+      'install', '--id', entry.id, '-e',
+      '--silent',
+      '--accept-package-agreements',
+      '--accept-source-agreements',
+      '--disable-interactivity',
+    ];
+    this.installing = entry.id;
+    this.onProgress({ phase: 'install-start', id: entry.id, name: entry.name });
+    const started = Date.now();
+    const result = await new Promise((resolve) => {
+      const child = spawn('winget.exe', args, { windowsHide: true, cwd: os.homedir() });
+      let out = '';
+      let done = false;
+      const finish = (code, extra) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve({ code, out: out + (extra || ''), ms: Date.now() - started });
+      };
+      const timer = setTimeout(() => {
+        try { child.kill(); } catch (_) { /* gone */ }
+        finish(124, '\n[stopped after 20 minutes]');
+      }, INSTALL_TIMEOUT_MS);
+      const keep = (d) => {
+        const text = d.toString();
+        out += text;
+        if (out.length > 20000) out = out.slice(-20000);
+        this.onProgress({ phase: 'install-output', id: entry.id, line: text.slice(-400) });
+      };
+      child.stdout.on('data', keep);
+      child.stderr.on('data', keep);
+      child.on('error', (e) => finish(127, String(e.message)));
+      child.on('close', (code) => finish(code == null ? 0 : code));
+    });
+    this.installing = null;
+    this.wingetAt = 0;
+    const ok = result.code === 0;
+    this.onProgress({ phase: ok ? 'install-done' : 'install-failed', id: entry.id, name: entry.name, code: result.code });
+    this.onLog({ tool: 'install_program', args: { id: entry.id }, ok, note: result.out.slice(-400) });
+    return {
+      ok,
+      code: result.code,
+      ms: result.ms,
+      name: entry.name,
+      nameAr: entry.nameAr,
+      admin: entry.admin || 'maybe',
+      text: result.out.slice(-1500),
+    };
   }
 
   addProgram(name, programPath) {
-    const p = String(programPath || '').trim();
-    const n = String(name || '').trim() || path.basename(p, path.extname(p));
-    if (!p) throw new Error('no path given');
-    const custom = (this.store.get('programs', []) || []).slice();
-    const id = 'custom-' + Date.now().toString(36);
-    custom.push({ id, name: n, path: p });
-    this.store.set('programs', custom);
-    this._cache = null;
-    return { id, name: n, path: p };
-  }
-
-  removeProgram(id) {
-    const custom = (this.store.get('programs', []) || []).filter((c) => c.id !== id);
-    this.store.set('programs', custom);
-    this._cache = null;
+    const list = this.custom().slice();
+    list.push({ id: 'p' + Date.now().toString(36), name: String(name || '').slice(0, 60), path: String(programPath || '') });
+    this.store.set('customPrograms', list);
     return true;
   }
 
-  /** Launch by id (curated or custom), by absolute path, or open a URL. Never elevates. */
+  removeProgram(id) {
+    this.store.set('customPrograms', this.custom().filter((p) => p.id !== id));
+    return true;
+  }
+
+  /** Start a program that is already on this machine: by catalogue id, by name, by path or a URL. */
   async launch(target) {
-    const t = String(target || '').trim();
-    if (!t) throw new Error('nothing to launch');
-
-    if (/^https?:\/\//i.test(t)) {
-      return this.openUrl(t);
+    const raw = String(target || '').trim();
+    if (!raw) throw new Error('nothing to start');
+    if (!IS_WIN) return { started: true, target: raw };
+    if (/^https?:\/\//i.test(raw)) {
+      spawn('cmd.exe', ['/c', 'start', '', raw], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      return { started: true, target: raw };
     }
-
-    const all = await this.list();
-    const byId = all.find((p) => p.id === t);
-    const byName = all.find((p) => p.name.toLowerCase() === t.toLowerCase());
-    const entry = byId || byName;
-
+    const entry = find(raw) || CATALOG.find((e) => e.name.toLowerCase() === raw.toLowerCase());
+    let cmd = raw;
     if (entry) {
-      if (!entry.installed) throw new Error(entry.name + ' is not installed on this machine');
-      if (entry.how === 'wsl') return this.launchWsl(entry.target);
-      return this.spawnPath(entry.target, entry.name);
-    }
-
-    const asPath = expand(t);
-    if (fs.existsSync(asPath)) return this.spawnPath(asPath, path.basename(asPath));
-    throw new Error('no program at that path, and no known program with that name: ' + t);
-  }
-
-  spawnPath(file, label) {
-    return new Promise((resolve, reject) => {
-      try {
-        const child = spawn(file, [], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: false,
-          shell: false,
-        });
-        child.on('error', (e) => reject(new Error('could not start ' + label + ': ' + e.message)));
-        child.unref();
-        // Give the OS a moment to fail loudly if the binary is not runnable.
-        setTimeout(() => {
-          this.onLog({ tool: 'launch_program', ok: true, note: 'started ' + label + ' (' + file + ')' });
-          resolve({ ok: true, text: 'started ' + label, pid: child.pid || 0 });
-        }, 400);
-      } catch (e) {
-        reject(e);
+      const found = entry.exe ? await whereIs(entry.exe) : '';
+      if (found) cmd = found;
+      else if (entry.wsl) {
+        spawn('wsl.exe', ['-e', 'bash', '-lc', entry.wsl], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+        return { started: true, target: 'wsl:' + entry.wsl };
+      } else {
+        throw new Error(entry.name + ' is not installed on this machine yet');
       }
-    });
-  }
-
-  launchWsl(command) {
-    return new Promise((resolve, reject) => {
-      // A graphical Linux program needs its display; in WSL that is WSLg or an X server.
-      const child = spawn(IS_WIN ? 'wsl.exe' : '/bin/bash', IS_WIN ? ['-e', 'bash', '-lc', command] : ['-lc', command], {
-        detached: true,
-        stdio: 'ignore',
-      });
-      child.on('error', (e) => reject(new Error('could not start ' + command + ' in Debian: ' + e.message)));
-      child.unref();
-      setTimeout(() => {
-        this.onLog({ tool: 'launch_program', ok: true, note: 'started ' + command + ' in Debian' });
-        resolve({ ok: true, text: 'started ' + command + ' inside Debian (WSL)' });
-      }, 400);
-    });
-  }
-
-  openUrl(url) {
-    return new Promise((resolve, reject) => {
-      const file = IS_WIN ? 'cmd.exe' : (process.platform === 'darwin' ? 'open' : 'xdg-open');
-      const args = IS_WIN ? ['/d', '/s', '/c', 'start', '""', url] : [url];
-      const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true });
-      child.on('error', (e) => reject(new Error('could not open the link: ' + e.message)));
-      child.unref();
-      setTimeout(() => {
-        this.onLog({ tool: 'launch_program', ok: true, note: 'opened ' + url });
-        resolve({ ok: true, text: 'opened ' + url + ' in the default browser' });
-      }, 400);
-    });
+    } else if (!fs.existsSync(expand(cmd))) {
+      throw new Error('that path does not exist: ' + cmd);
+    }
+    spawn(cmd, [], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+    return { started: true, target: cmd };
   }
 }
 
-module.exports = { Programs, CURATED, expand };
+module.exports = { Programs, wingetInstalledIds, run };

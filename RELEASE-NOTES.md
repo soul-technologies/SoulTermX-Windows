@@ -1,5 +1,37 @@
 # SoulTerm X for Windows - release notes
 
+## 1.0.4
+
+### بالعربي
+
+**مكتبة برامج حقيقية.** تبويب البرامج بقى فيه 76 برنامج في مجموعات: الشبكة، أدوات المطورين، الضغط، الوسائط، مراقبة النظام، قواعد البيانات، المحررات، والأمان. كل صف بيقول: متثبت ولا لأ، الحجم، ومحتاج صلاحية مدير ولا لأ. وفيه خانة بحث بالاسم.
+
+**التثبيت من جوه التطبيق.** زرار واحد بيثبّت البرنامج بـwinget، وكارت الموافقة بيوريك الأمر بالحرف قبل ما يشتغل. لو المثبّت محتاج صلاحية مدير، ويندوز هو اللي بيسأل، وانت اللي بترد. لو لغيت، بيقولك بالعربي إن التثبيت مكملش وليه. ولو البرنامج مش موجود في winget، بيقولك كده بصراحة بدل ما يفتح لك موقع.
+
+**ديبيان (WSL) من الإعدادات.** زرار بيجهّز WSL ويسطّب ديبيان، من خلال طلب صلاحية ويندوز نفسه. بعدها ويندوز محتاج إعادة تشغيل، والتطبيق بيقولك كده، وفيه زرار لإعادة التشغيل بتأكيد بيوضح إن كل حاجة مفتوحة هتقفل، و٦٠ ثانية تقدر تلغي فيها. التطبيق نفسه مش بيعيد التشغيل من غير موافقتك.
+
+**التحديثات بقت من جوه التطبيق.** التطبيق بيقرأ التحديث من ريبو عام فيه نسخ البناء بس، من غير ما تحتاج توكن. وبيتحقق من الـsha256 قبل ما يركّب أي حاجة، فلو التنزيل باظ مش هيركّب حاجة غلط.
+
+**إصلاحات صغيرة:** المحادثة الفاضية مابقتش تظهر في اللستة، وقائمة المحادثات والمحرر والصفحات كلها بنفس المقاس المقروء.
+
+### English
+
+**A real program library.** The Programs tab now carries 76 entries in groups: network, developer tools, archivers, media, system monitoring, databases, editors and security. Every row says installed or not, its size, and whether it needs administrator rights. There is a search box by name.
+
+**Installing from inside the app.** One button installs through winget, and the approval card shows the exact command first. If the installer needs administrator rights, Windows asks and he answers there. If he declines, the app says so in Arabic and says why. A program winget does not carry says so plainly instead of opening a browser.
+
+**Debian (WSL) from the app.** A button sets up WSL and installs Debian through Windows' own permission prompt. Windows then needs a restart, the app says so, and there is a restart button with a confirmation that names what will close and gives 60 seconds to cancel. The app never restarts the machine without that confirmation.
+
+**Updates come from inside the app.** The updater reads a public releases-only repository, so it needs no token, and it verifies the sha256 before installing anything.
+
+**Smaller fixes:** an empty conversation is no longer listed, and the conversation list, editor and screens all use the readable sizes.
+
+## Unreleased - for the next version, not in 1.0.3
+
+- An empty conversation is no longer listed beside the chat: nothing is written to disk until the
+  first message, and a conversation with no entries never reaches the list. (In 1.0.3 the very
+  first run shows one "Untitled conversation" row until he types.)
+
 ## 1.0.3 - the four things he sent
 
 ### 1. The conversation scrolls

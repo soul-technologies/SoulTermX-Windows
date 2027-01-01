@@ -47,6 +47,8 @@ class Conversations {
     for (const f of files) {
       try {
         const c = JSON.parse(fs.readFileSync(path.join(this.dir, f), 'utf8'));
+        // A conversation with nothing in it yet is not a conversation: it never reaches the list.
+        if (!Array.isArray(c.entries) || c.entries.length === 0) continue;
         rows.push({
           id: c.id,
           title: c.title || '',

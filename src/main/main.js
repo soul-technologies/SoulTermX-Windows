@@ -72,8 +72,14 @@ function boot() {
     }),
   });
   convs = new Conversations(path.join(dataDir, 'conversations'));
-  programs = new Programs({ store, onLog: logEntry });
+  programs = new Programs({
+    store,
+    onLog: logEntry,
+    onProgress: (p) => send({ type: 'installProgress', progress: p }),
+  });
   tools.setLauncher((target) => programs.launch(target));
+  tools.setInstaller((id) => programs.install(id));
+  tools.setWslSetup(() => wslSetupRun());
   terminal = new Terminal({
     onData: (d) => send({ type: 'terminal', data: d }),
     onExit: (e) => send({ type: 'terminalExit', info: e }),
@@ -139,6 +145,62 @@ app.on('window-all-closed', () => {
   if (llama) llama.stop();
   if (process.platform !== 'darwin') app.quit();
 });
+
+/* ---------------------------------------------------------------- WSL */
+
+async function wslState() {
+  if (process.platform !== 'win32') return { available: false, distros: [], debian: false, build: 0, reason: 'not-windows' };
+  const b = await tools.runShell('[System.Environment]::OSVersion.Version.Build', { shell: 'powershell', timeout: 20000 });
+  const build = parseInt(String(b.out).replace(/\D+/g, ''), 10) || 0;
+  const r = await tools.runShell('wsl.exe -l -v', { shell: 'powershell', timeout: 20000 });
+  const lines = String(r.out).replace(/\0/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const distros = lines.slice(1).map((l) => l.split(/\s+/)[0]).filter((d) => d && !/^(name|state|version)$/i.test(d));
+  const listed = lines.join(' ');
+  return {
+    available: r.code === 0,
+    distros,
+    debian: distros.some((d) => /debian/i.test(d)) || /debian/i.test(listed),
+    build,
+    needsInstall: build > 0 && build < 19041,
+    raw: String(r.out).slice(0, 400),
+  };
+}
+
+/**
+ * Turn on WSL and install Debian. Windows requires administrator rights and one restart; the app
+ * asks Windows for the elevation, waits, and then tells him the truth about the restart. It never
+ * restarts the machine itself.
+ */
+async function wslSetupRun() {
+  const before = await wslState();
+  if (before.debian) {
+    return { ok: true, text: 'Debian is already installed on this machine', state: before, restart: false };
+  }
+  let command;
+  if (before.build && before.build >= 19041) {
+    command = "Start-Process -FilePath wsl.exe -ArgumentList '--install','-d','Debian','--no-launch' -Verb RunAs -Wait -PassThru | Select-Object -ExpandProperty ExitCode";
+  } else {
+    command = "Start-Process -FilePath dism.exe -ArgumentList '/online','/enable-feature','/featurename:Microsoft-Windows-Subsystem-Linux','/all','/norestart' -Verb RunAs -Wait -PassThru | Select-Object -ExpandProperty ExitCode";
+  }
+  const r = await tools.runShell(command, { shell: 'powershell', timeout: 20 * 60 * 1000 });
+  const out = String(r.out || '');
+  const declined = /canceled by the user|cancelled by the user|operation was canceled|Access is denied|The operation was canceled/i.test(out);
+  store.set('wslSetupAt', new Date().toISOString());
+  const state = await wslState();
+  if (declined) {
+    return { ok: false, declined: true, restart: false, state, text: 'Windows asked for administrator rights and the answer was no, so nothing was changed.' };
+  }
+  if (r.code !== 0) {
+    return { ok: false, restart: false, state, text: 'Windows answered with an error: ' + out.slice(-400) };
+  }
+  store.set('wslRestartPending', true);
+  return {
+    ok: true,
+    restart: true,
+    state,
+    text: 'WSL and Debian are set up. Windows needs one restart before Debian can start: restart Windows yourself, then open this app again and the Debian state will be here.',
+  };
+}
 
 /* ---------------------------------------------------------------- IPC */
 
@@ -295,11 +357,14 @@ handle('terminal:write', async (data) => terminal.write(data));
 handle('terminal:resize', async (cols, rows) => { terminal.resize(cols, rows); return true; });
 handle('terminal:status', async () => terminal.status());
 
-handle('programs:list', async () => programs.list());
+handle('programs:list', async (opts) => programs.list(opts || {}));
 handle('programs:launch', async (target) => {
   const r = await programs.launch(target);
   return r;
 });
+handle('programs:install', async (id) => programs.install(String(id || '')));
+handle('wsl:state', async () => wslState());
+handle('wsl:setup', async () => wslSetupRun());
 handle('programs:add', async (name, programPath) => programs.addProgram(name, programPath));
 handle('programs:remove', async (id) => programs.removeProgram(id));
 
@@ -321,3 +386,14 @@ handle('app:chooseFolder', async () => {
 });
 handle('app:quit', async () => { app.quit(); return true; });
 handle('app:restart', async () => { app.relaunch(); app.exit(0); return true; });
+handle('app:restartWindows', async (seconds) => {
+  if (process.platform !== 'win32') throw new Error('this machine is not Windows');
+  const wait = Math.max(30, Math.min(300, parseInt(seconds, 10) || 60));
+  const r = await tools.runShell('shutdown.exe /r /t ' + wait + ' /c "SoulTerm X: restart to finish the Debian setup"', { shell: 'cmd', timeout: 20000 });
+  return { ok: r.code === 0, seconds: wait, out: String(r.out).slice(0, 300) };
+});
+handle('app:cancelRestart', async () => {
+  if (process.platform !== 'win32') throw new Error('this machine is not Windows');
+  const r = await tools.runShell('shutdown.exe /a', { shell: 'cmd', timeout: 20000 });
+  return { ok: r.code === 0, out: String(r.out).slice(0, 300) };
+});

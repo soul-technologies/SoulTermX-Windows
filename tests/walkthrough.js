@@ -26,14 +26,21 @@ module.exports = function walkthrough({ getWin, outDir }) {
       fs.writeFileSync(file, img.toPNG());
       shots.push(file);
     }
-    // English interface, one screenshot, then back to Arabic.
+    // Every screen again in English, then back to Arabic.
     await wc.executeJavaScript(`document.querySelector('[data-lang="en"]').click()`);
-    await wait(700);
-    await wc.executeJavaScript(`document.querySelector('.navItem[data-tab="chat"]').click()`);
-    await wait(500);
+    await wait(800);
+    for (const tab of tabs) {
+      await wc.executeJavaScript(`document.querySelector('.navItem[data-tab="${tab}"]').click()`);
+      await wait(tab === 'terminal' ? 1500 : 700);
+      fs.writeFileSync(path.join(dir, 'en-' + tab + '.png'), (await wc.capturePage()).toPNG());
+    }
     fs.writeFileSync(path.join(dir, 'chat-en.png'), (await wc.capturePage()).toPNG());
+    await wc.executeJavaScript(`showConfirm({ tool: 'run_command', title: 'Windows command', verdict: 'changes', command: 'Get-Service | Where-Object Status -eq Running', args: { command: 'Get-Service | Where-Object Status -eq Running', shell: 'powershell' } })`);
+    await wait(600);
+    fs.writeFileSync(path.join(dir, 'en-confirm.png'), (await wc.capturePage()).toPNG());
+    await wc.executeJavaScript(`document.getElementById('confirmModal').classList.add('hidden')`);
     await wc.executeJavaScript(`document.querySelector('[data-lang="ar"]').click()`);
-    await wait(400);
+    await wait(600);
 
     // The approval card, with the shape the agent sends it: a real command, its verdict, its arguments.
     await wc.executeJavaScript(`showConfirm({
@@ -56,7 +63,14 @@ module.exports = function walkthrough({ getWin, outDir }) {
     // the approval card rather than straight to the machine.
     const toolList = await wc.executeJavaScript(`window.soul.tools.list()`);
     const launchTool = (toolList || []).find((t) => t.name === 'launch_program') || null;
-    const programs = await wc.executeJavaScript(`window.soul.programs.list()`);
+    const programsRaw = await wc.executeJavaScript(`window.soul.programs.list({})`);
+    const programs = (programsRaw && programsRaw.rows) ? programsRaw.rows : [];
+    const wingetInfo = (programsRaw && programsRaw.winget) ? programsRaw.winget : { available: false };
+    const catalogCount = programs.filter((p) => p.curated).length;
+    const installTool = (toolList || []).find((t) => t.name === 'install_program') || null;
+    const wslTool = (toolList || []).find((t) => t.name === 'wsl_setup') || null;
+    const wslState = await wc.executeJavaScript(`window.soul.wsl.state()`);
+    const searchBox = await wc.executeJavaScript(`!!document.getElementById('programSearch')`);
     await wc.executeJavaScript(`showConfirm({ tool: 'launch_program', title: 'Launch a program', verdict: 'changes', command: 'Wireshark', args: { target: 'Wireshark' } })`);
     await wait(500);
     const cardShown = await wc.executeJavaScript(`!document.getElementById('confirmModal').classList.contains('hidden')`);
@@ -79,6 +93,8 @@ module.exports = function walkthrough({ getWin, outDir }) {
 
 
     // 1.0.3: the conversation must scroll, and the composer must never leave the window.
+    await wc.executeJavaScript(`document.querySelector('.navItem[data-tab="chat"]').click()`);
+    await wait(500);
     const scrollCheck = await wc.executeJavaScript(`(async () => {
       for (let i = 0; i < 40; i += 1) addMsg(i % 2 ? 'mind' : 'user', 'line ' + i + ' ' + 'x'.repeat(60));
       await new Promise((r) => setTimeout(r, 400));
@@ -156,13 +172,17 @@ module.exports = function walkthrough({ getWin, outDir }) {
       const c1 = await window.soul.conv.create('');
       await window.soul.conv.append(c1.id, { kind: 'user', text: 'شغل الديباجر' });
       await window.soul.conv.append(c1.id, { kind: 'mind', text: 'تمام يا أحمد' });
+      const empty = await window.soul.conv.create('');
       const list1 = await window.soul.conv.list();
+      const emptyListed = list1.some((r) => r.id === empty.id);
+      await window.soul.conv.remove(empty.id);
       const got = await window.soul.conv.get(c1.id);
       const shown = document.querySelectorAll('#convList .convRow').length;
       await window.soul.conv.remove(c1.id);
       const list2 = await window.soul.conv.list();
       return {
         titled: list1.some((r) => r.id === c1.id && r.title === 'شغل الديباجر'),
+        emptyConversationHidden: emptyListed === false,
         entries: got && got.entries ? got.entries.length : 0,
         listShown: shown >= 0,
         newButton: !!document.getElementById('btnNewConv'),
@@ -174,7 +194,13 @@ module.exports = function walkthrough({ getWin, outDir }) {
     const report = {
       launchedNotepad: launched,
       launchTool: launchTool ? { name: launchTool.name, writes: launchTool.writes, titleAr: launchTool.titleAr } : null,
-      programs: (programs || []).map((p) => ({ id: p.id, installed: p.installed, how: p.how })),
+      programs: programs.slice(0, 6).map((p) => ({ id: p.id, installed: p.installed, how: p.how })),
+      catalogCount,
+      installTool: installTool ? { name: installTool.name, writes: installTool.writes } : null,
+      wslTool: wslTool ? { name: wslTool.name, writes: wslTool.writes } : null,
+      wslState: wslState ? { available: wslState.available, debian: wslState.debian, build: wslState.build } : null,
+      programSearchBox: searchBox,
+      wingetInfo,
       approvalCardShown: cardShown,
       scrollCheck,
       settingsCheck,

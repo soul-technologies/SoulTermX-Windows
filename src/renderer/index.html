@@ -97,9 +97,21 @@
             <p data-i18n="programs.sub">افتح البرامج اللي على الجهاز بضغطة. اللي مش متثبت بيبان مقفول بصراحة.</p>
           </div>
           <div class="headActions">
+            <span id="wingetState" class="chip"></span>
+            <input id="programSearch" class="filter" data-i18n-ph="programs.search" placeholder="دوّر باسم البرنامج…" />
             <button class="ghost" id="btnAddProgram" data-i18n="programs.add">ضيف برنامج</button>
           </div>
         </header>
+        <div id="wslCard" class="card hidden">
+          <h2 data-i18n="wsl.title">ديبيان (WSL)</h2>
+          <p class="hint" id="wslText"></p>
+          <div class="row">
+            <button class="primary" id="btnWslSetup" data-i18n="wsl.setup">جهّز ديبيان</button>
+            <button class="ghost" id="btnWslCheck" data-i18n="wsl.check">شوف الحالة</button>
+            <button class="ghost hidden" id="btnWslRestart" data-i18n="wsl.restartNow">أعد تشغيل ويندوز</button>
+            <button class="ghost hidden" id="btnWslCancelRestart" data-i18n="wsl.cancelRestart">ألغي إعادة التشغيل</button>
+          </div>
+        </div>
         <div id="programList"></div>
         <div id="addProgramForm" class="card hidden">
           <h2 data-i18n="programs.addTitle">برنامج جديد</h2>

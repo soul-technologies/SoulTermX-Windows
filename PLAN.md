@@ -236,3 +236,9 @@ Open follow-ups if he wants them:
 - The updater needs a read token for the private feed; a public feed repo would remove that.
 - Code signing (SmartScreen "unknown publisher" until then).
 - Speed on his own 8 GB machine is still unmeasured.
+
+## 1.0.3 shipped (2027-01-01)
+- Release v1.0.3, commit 8929f99, asset SoulTermX-Windows-1.0.3-portable.zip, 162,940,324 bytes,
+  sha256 8c15070fbe4fef5cf7cd40fc952fba43a00ae06792ae369c7da831ee0527a77c.
+- Repo public since 19:44:01 Cairo on his word; stays public until he says close.
+- NOT in the zip: hiding the empty conversation row. Fixed here, verified, waiting for the next build.

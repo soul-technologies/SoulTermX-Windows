@@ -19,6 +19,11 @@ const IS_WIN = process.platform === 'win32';
 /** Set by the main process: launching needs the programs registry, which lives there. */
 let launcher = null;
 function setLauncher(fn) { launcher = fn; }
+/** Set by the main process: installing and the WSL setup need the programs registry and Windows. */
+let installer = null;
+let wslSetup = null;
+function setInstaller(fn) { installer = fn; }
+function setWslSetup(fn) { wslSetup = fn; }
 const MAX_OUT = 4000;
 const DEFAULT_TIMEOUT = 60000;
 
@@ -225,6 +230,42 @@ const TOOLS = [
     run: async (a) => {
       const r = await runWsl(a.command);
       return { ok: r.code === 0, text: 'exit ' + r.code + '\n' + r.out, data: { code: r.code } };
+    },
+  },
+  {
+    name: 'install_program',
+    category: 'SYSTEM',
+    titleEn: 'Install a program',
+    titleAr: 'ثبّت برنامج',
+    desc: 'Install a program from the app catalogue with winget, by its catalogue id. Only ids from the catalogue are accepted, so nothing outside the list can be installed. If the installer needs administrator rights, Windows shows its own prompt and the user answers it there.',
+    params: [
+      { name: 'id', type: 'string', desc: 'catalogue id, for example 7zip.7zip or VideoLAN.VLC', required: true },
+    ],
+    writes: true,
+    danger: 'changes',
+    example: { id: '7zip.7zip' },
+    run: async (a) => {
+      if (!installer) return { ok: false, text: 'installing is not available in this session' };
+      const r = await installer(String(a.id || ''));
+      const head = r.ok ? 'installed ' : 'the install did not finish: ';
+      const tail = String(r.text || '').slice(-1200);
+      return { ok: !!r.ok, text: head + r.name + ' (winget exit ' + r.code + ', ' + Math.round(r.ms / 1000) + 's) ' + tail, data: r };
+    },
+  },
+  {
+    name: 'wsl_setup',
+    category: 'SYSTEM',
+    titleEn: 'Set up Debian (WSL)',
+    titleAr: 'جهّز ديبيان (WSL)',
+    desc: 'Turn on the Windows Subsystem for Linux and install Debian. Windows requires administrator rights for this and shows its own prompt, and it requires one restart afterwards. The app cannot restart the machine.',
+    params: [],
+    writes: true,
+    danger: 'changes',
+    example: {},
+    run: async () => {
+      if (!wslSetup) return { ok: false, text: 'the WSL setup is not available in this session' };
+      const r = await wslSetup();
+      return { ok: !!r.ok, text: r.text || '', data: r };
     },
   },
   {
@@ -709,5 +750,5 @@ async function execute(name, args, enabledFn) {
 
 module.exports = {
   TOOLS, CATEGORIES, spec, catalogue, schemas, execute, enabledTools, classify, verdictFor,
-  runShell, runWsl, wslAvailable, fmtBytes, setLauncher, IS_WIN,
+  runShell, runWsl, wslAvailable, fmtBytes, setLauncher, setInstaller, setWslSetup, IS_WIN,
 };

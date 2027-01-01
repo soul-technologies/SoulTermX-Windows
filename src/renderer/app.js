@@ -67,7 +67,7 @@ function showTab(name) {
   $$('.panel').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + name));
   if (name === 'terminal') ensureTerminal();
   if (name === 'models') refreshModels();
-  if (name === 'programs') renderPrograms();
+  if (name === 'programs') { renderPrograms(); refreshWsl(); }
   if (name === 'log') renderLog();
 }
 
@@ -267,14 +267,13 @@ async function refreshConvList() {
 }
 
 async function newConv() {
-  try {
-    const c = await window.soul.conv.create('');
-    S.convId = c.id;
-    S.lastUserText = '';
-    $('#thread').innerHTML = '';
-    await window.soul.agent.load([]);
-    await refreshConvList();
-  } catch (e) { toast(String(e.message || e)); }
+  // Nothing is written to disk until he actually says something, so an empty conversation never
+  // shows up in the list beside the chat.
+  S.convId = null;
+  S.lastUserText = '';
+  $('#thread').innerHTML = '';
+  try { await window.soul.agent.load([]); } catch (e) { /* the chat still works */ }
+  await refreshConvList();
 }
 
 async function openConv(id) {
@@ -304,8 +303,15 @@ async function openConv(id) {
 }
 
 function saveEntry(entry) {
-  if (!S.convId) return;
-  window.soul.conv.append(S.convId, entry).then(() => refreshConvList()).catch(() => {});
+  const write = async () => {
+    if (!S.convId) {
+      const c = await window.soul.conv.create('');
+      S.convId = c.id;
+    }
+    await window.soul.conv.append(S.convId, entry);
+    await refreshConvList();
+  };
+  write().catch(() => {});
 }
 
 /* events from the main process */
@@ -373,6 +379,12 @@ window.soul.onEvent((ev) => {
   if (ev.type === 'terminal') writeTerm(ev.data);
   if (ev.type === 'terminalExit') { toast(tr('term.ended') + ' (' + (ev.info && ev.info.code) + ')'); S.termStarted = false; }
   if (ev.type === 'updateProgress') onUpdateProgress(ev.progress);
+  if (ev.type === 'installProgress') {
+    const p = ev.progress || {};
+    if (p.phase === 'install-output' && p.line) return;
+    if (p.phase === 'install-start') toast(tr('programs.installing') + ' ' + (p.name || p.id), 3000);
+    return;
+  }
 });
 
 function showConfirm(req) {
@@ -511,56 +523,146 @@ $('#termKind').addEventListener('change', async () => {
 
 /* ------------------------------------------------------------ programs */
 
-async function renderPrograms() {
+let programData = { rows: [], winget: { available: false }, installing: null };
+
+async function renderPrograms(opts) {
   const host = $('#programList');
   if (!host) return;
+  let data;
+  try {
+    data = await window.soul.programs.list(opts || {});
+  } catch (e) { toast(String(e.message || e)); return; }
+  programData = data;
+  const w = $('#wingetState');
+  if (w) {
+    w.textContent = data.winget.available ? 'winget ' + (data.winget.version || '') : tr('programs.noWinget');
+    w.className = 'chip ' + (data.winget.available ? 'ok' : 'warn');
+  }
+  const q = ($('#programSearch') && $('#programSearch').value || '').trim().toLowerCase();
   host.innerHTML = '';
-  let list = [];
-  try { list = await window.soul.programs.list(); } catch (e) { toast(String(e.message || e)); return; }
-  list.forEach((p) => {
-    const title = S.lang === 'ar' ? p.nameAr : p.name;
-    const what = S.lang === 'ar' ? p.whatAr : p.whatEn;
-    const state = p.installed ? tr('programs.installed') : (p.note === 'missing-path' ? tr('programs.missing') : tr('programs.notInstalled'));
-    const actions = el('div', { class: 'modelActions' });
-    if (p.installed) {
-      actions.appendChild(el('button', {
-        class: 'primary',
-        text: tr('programs.launch'),
-        onclick: async () => {
-          try {
-            await window.soul.programs.launch(p.id);
-            toast(tr('programs.opened') + ' · ' + title);
-          } catch (e) { toast(String(e.message || e)); }
-        },
-      }));
-    } else if (p.download) {
-      actions.appendChild(el('button', {
-        class: 'ghost',
-        text: tr('programs.download'),
-        onclick: () => window.soul.app.openExternal(p.download),
-      }));
-    }
-    if (!p.curated) {
-      actions.appendChild(el('button', {
-        class: 'ghost',
-        text: tr('programs.remove'),
-        onclick: async () => { await window.soul.programs.remove(p.id); renderPrograms(); },
-      }));
-    }
-    host.appendChild(el('div', { class: 'modelCard' + (p.installed ? ' sel' : '') }, [
-      el('div', {}, [
-        el('h3', { text: title }),
-        el('p', { text: what }),
-        el('div', { class: 'toolMeta' }, [
-          el('span', { class: 'tag' + (p.installed ? '' : ' writes'), text: state }),
-          p.target ? el('span', { class: 'tag', text: p.target }) : el('span', {}),
-        ]),
-      ]),
-      actions,
-    ]));
+  const rows = (data.rows || []).filter((r) => {
+    if (!q) return true;
+    return (r.name + ' ' + (r.nameAr || '') + ' ' + (r.whatAr || '') + ' ' + (r.whatEn || '')).toLowerCase().includes(q);
   });
-  if (!list.length) host.appendChild(el('p', { class: 'hint', text: '—' }));
+  const groups = {};
+  rows.forEach((r) => { (groups[r.group] = groups[r.group] || []).push(r); });
+  const order = Object.keys(groups);
+  order.forEach((g) => {
+    const sample = groups[g][0];
+    const title = S.lang === 'ar' ? sample.groupAr : sample.groupEn;
+    host.appendChild(el('h2', { class: 'hint', text: title + ' · ' + groups[g].length }));
+    groups[g].forEach((r) => {
+      const title2 = S.lang === 'ar' ? (r.nameAr || r.name) : r.name;
+      const what = S.lang === 'ar' ? (r.whatAr || r.whatEn || '') : (r.whatEn || r.whatAr || '');
+      const tags = el('div', { class: 'toolMeta' }, [
+        el('span', { class: 'tag' + (r.installed ? '' : ' writes'), text: r.installed ? tr('programs.installed') : tr('programs.notInstalled') }),
+        el('span', { class: 'tag', text: r.admin === 'yes' ? tr('programs.adminYes') : (r.admin === 'no' ? tr('programs.adminNo') : tr('programs.adminMaybe')) }),
+        el('span', { class: 'tag', text: r.sizeMb ? '~' + r.sizeMb + ' ' + tr('unit.mb') : tr('programs.sizeUnknown') }),
+        el('span', { class: 'tag', text: r.wingetId || tr('programs.custom') }),
+      ]);
+      const actions = el('div', { class: 'modelActions' });
+      if (r.installed && r.target) {
+        actions.appendChild(el('button', {
+          class: 'primary', text: tr('programs.launch'),
+          onclick: async () => {
+            try { await window.soul.programs.launch(r.id); toast(tr('programs.opened') + ' · ' + title2); }
+            catch (e) { toast(String(e.message || e)); }
+          },
+        }));
+      }
+      if (!r.installed && r.wingetId && r.canInstall) {
+        actions.appendChild(el('button', {
+          class: 'primary', text: tr('programs.install'),
+          onclick: () => installProgram(r),
+        }));
+      }
+      if (!r.installed && r.wingetId && !r.canInstall) {
+        actions.appendChild(el('span', { class: 'hint', text: tr('programs.noWinget') }));
+      }
+      if (!r.curated) {
+        actions.appendChild(el('button', {
+          class: 'ghost', text: tr('programs.remove'),
+          onclick: async () => { await window.soul.programs.remove(r.id); renderPrograms(); },
+        }));
+      }
+      host.appendChild(el('div', { class: 'modelCard' + (r.installed ? ' sel' : '') }, [
+        el('div', {}, [el('h3', { text: title2 }), el('p', { text: what }), tags]),
+        actions,
+      ]));
+    });
+  });
+  if (!host.children.length) host.appendChild(el('p', { class: 'hint', text: tr('programs.none') }));
 }
+
+async function installProgram(row) {
+  if (S.installing) { toast(tr('programs.busy')); return; }
+  S.installing = row.id;
+  toast(tr('programs.installing') + ' ' + (S.lang === 'ar' ? row.nameAr : row.name), 4000);
+  try {
+    const r = await window.soul.programs.install(row.id);
+    if (r && r.ok) toast(tr('programs.installedOk') + ' ' + (S.lang === 'ar' ? row.nameAr : row.name), 5000);
+    else toast(tr('programs.installedFail') + ': ' + (r ? String(r.text || '').slice(-200) : ''), 8000);
+  } catch (e) {
+    toast(tr('programs.installedFail') + ': ' + String(e.message || e), 8000);
+  } finally {
+    S.installing = null;
+    renderPrograms({ refresh: true });
+  }
+}
+
+async function refreshWsl() {
+  const card = $('#wslCard');
+  const text = $('#wslText');
+  if (!card || !text) return;
+  let st = null;
+  try { st = await window.soul.wsl.state(); } catch (e) { st = null; }
+  if (!st || st.reason === 'not-windows') { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  if (st.debian) {
+    text.textContent = tr('wsl.ready');
+    $('#btnWslSetup').classList.add('hidden');
+  } else {
+    text.textContent = tr('wsl.missing') + (st.build ? ' · build ' + st.build : '');
+    $('#btnWslSetup').classList.remove('hidden');
+  }
+}
+
+$('#btnWslSetup').addEventListener('click', async () => {
+  const text = $('#wslText');
+  text.textContent = tr('wsl.working');
+  try {
+    const r = await window.soul.wsl.setup();
+    text.textContent = (r && r.ok) ? (r.restart ? tr('wsl.restart') : tr('wsl.ready')) : tr('wsl.failed');
+    if (r && r.ok && r.restart) $('#btnWslRestart').classList.remove('hidden');
+    if (r && !r.ok) toast(tr('wsl.failed'), 7000);
+  } catch (e) {
+    text.textContent = tr('wsl.failed') + ': ' + String(e.message || e);
+  }
+  refreshWsl();
+});
+$('#btnWslCheck').addEventListener('click', () => refreshWsl());
+$('#btnWslRestart').addEventListener('click', async () => {
+  if (!window.confirm(tr('wsl.restartConfirm'))) return;
+  try {
+    const r = await window.soul.app.restartWindows(60);
+    if (r && r.ok) {
+      $('#btnWslRestart').classList.add('hidden');
+      $('#btnWslCancelRestart').classList.remove('hidden');
+      toast(tr('wsl.restartPending'), 9000);
+    } else {
+      toast(tr('wsl.failed'), 6000);
+    }
+  } catch (e) { toast(String(e.message || e), 7000); }
+});
+$('#btnWslCancelRestart').addEventListener('click', async () => {
+  try {
+    await window.soul.app.cancelRestart();
+    $('#btnWslCancelRestart').classList.add('hidden');
+    $('#btnWslRestart').classList.remove('hidden');
+    toast(tr('wsl.restartCancelled'), 5000);
+  } catch (e) { toast(String(e.message || e), 6000); }
+});
+if ($('#programSearch')) $('#programSearch').addEventListener('input', () => renderPrograms());
 
 $('#btnAddProgram').addEventListener('click', () => $('#addProgramForm').classList.toggle('hidden'));
 $('#progBrowse').addEventListener('click', async () => {
