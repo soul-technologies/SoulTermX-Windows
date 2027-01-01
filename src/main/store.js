@@ -6,12 +6,18 @@ const path = require('path');
 
 const DEFAULTS = {
   lang: 'ar',                 // interface language: ar | en
+  replyLang: 'auto',          // the mind's answer language: auto (follow his message) | en | ar - never tied to the interface
+  provider: 'local',          // which mind answers: local | groq
   askLevel: 'always',         // always | writes
   rules: [],                  // his own extra rules for the mind
   enabledTools: null,         // null = every tool on
   modelId: 'qwen35-4b-ara-heresy',
   groqKey: '',
-  groqModel: 'llama-3.3-70b-versatile',
+  groqModel: 'openai/gpt-oss-120b',
+  geminiKey: '',
+  geminiModel: 'gemini-2.5-flash',
+  openrouterKey: '',
+  openrouterModel: 'prime-intellect/intellect-4:free',
   cloudFallback: true,
   maxSteps: 6,
   temperature: 0.2,

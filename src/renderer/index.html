@@ -41,6 +41,8 @@
             <p id="chatSub" data-i18n="chat.sub">Ask, and it acts.</p>
           </div>
           <div class="headActions">
+            <span id="chatTimer" class="chip hidden"></span>
+            <button class="ghost hidden" id="btnStop" data-i18n="chat.stop">Stop</button>
             <button class="ghost" id="btnReset" data-i18n="chat.reset">New conversation</button>
             <button class="ghost" id="btnEscalate" data-i18n="chat.escalate">Ask the bigger model</button>
           </div>
@@ -162,6 +164,8 @@
             <p class="hint" data-i18n="settings.langHint">The interface switches instantly. The mind answers in the language you write in.</p>
           </div>
 
+          
+
           <div class="card">
             <h2 data-i18n="settings.ask">Before it acts</h2>
             <div class="row">
@@ -190,16 +194,36 @@
             </label>
           </div>
 
-          <div class="card">
-            <h2 data-i18n="settings.cloud">Groq fallback</h2>
-            <p class="hint" data-i18n="settings.cloudHint">Optional. When the local mind is stuck, your own free Groq key lets a bigger model answer. Only your question leaves the machine, never your files or the tool results.</p>
-            <label class="field"><span data-i18n="settings.key">Groq key</span>
-              <input id="groqKey" type="password" autocomplete="off" placeholder="gsk_..." />
-            </label>
-            <label class="field"><span data-i18n="settings.cloudModel">Model id</span>
-              <input id="groqModel" type="text" />
-            </label>
-            <label class="check"><input id="cloudFallback" type="checkbox" /><span data-i18n="settings.cloudOn">Use it when the local model cannot answer</span></label>
+          <div class="card wide">
+            <h2 data-i18n="settings.cloud">The cloud mind (optional)</h2>
+            <p class="hint" data-i18n="settings.cloudHint">The local model stays the mind and works as it does now. A cloud route is optional: far faster and smarter, but those models are filtered and refuse things, unlike your own local one. When a cloud route is selected, your question and the tool results go to that company.</p>
+            <div class="row">
+              <button class="seg" data-provider="local" data-i18n="settings.provider.local">Local (primary)</button>
+              <button class="seg" data-provider="groq">Groq</button>
+              <button class="seg" data-provider="gemini">Google AI Studio</button>
+              <button class="seg" data-provider="openrouter">OpenRouter</button>
+            </div>
+            <p class="hint" data-i18n="settings.noUncensored">No cloud model is uncensored. All of them are filtered, and the Google free tier uses your content to improve its products. Your own local model is the open one.</p>
+            <p class="hint" data-i18n="settings.cloudSame">Tool calls show the same approval card on both paths. The card belongs to the tool, not to the model.</p>
+            <div class="row" style="align-items:flex-start">
+              <label class="field" style="flex:1 1 230px"><span>Groq</span>
+                <input id="groqKey" type="password" autocomplete="off" placeholder="gsk_..." />
+                <input id="groqModel" type="text" />
+                <small class="hint" data-i18n="settings.limits.groq">Free: 10 requests a minute, 100 a day per model, 8K tokens a minute, 200K tokens a day. No card. Does not train on your prompts.</small>
+              </label>
+              <label class="field" style="flex:1 1 230px"><span>Google AI Studio</span>
+                <input id="geminiKey" type="password" autocomplete="off" placeholder="AIza..." />
+                <input id="geminiModel" type="text" />
+                <small class="hint" data-i18n="settings.limits.gemini">Free tier with no billing account, but Google uses free-tier content to improve its products.</small>
+              </label>
+              <label class="field" style="flex:1 1 230px"><span>OpenRouter</span>
+                <input id="openrouterKey" type="password" autocomplete="off" placeholder="sk-or-..." />
+                <input id="openrouterModel" type="text" />
+                <small class="hint" data-i18n="settings.limits.openrouter">:free models: 20 requests a minute and 50 a day until the account has bought 10 credits.</small>
+              </label>
+            </div>
+            <p class="hint" data-i18n="settings.keyHint">Keys stay in this machine's settings file and go nowhere except the provider you picked.</p>
+            <label class="check"><input id="cloudFallback" type="checkbox" /><span data-i18n="settings.cloudOn">If the mind you picked stops answering, try the other one</span></label>
           </div>
 
           <div class="card wide">

@@ -10,6 +10,9 @@ const S = {
   term: null,
   termStarted: false,
   busy: false,
+  lastUserText: '',
+  status: null,
+  statusLabel: '',
 };
 
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -48,6 +51,7 @@ function applyLang() {
   $$('[data-i18n-ph]').forEach((n) => { n.placeholder = tr(n.dataset.i18nPh); });
   $$('[data-lang]').forEach((b) => b.classList.toggle('active', b.dataset.lang === S.lang));
   $$('[data-ask]').forEach((b) => b.classList.toggle('active', b.dataset.ask === S.settings.askLevel));
+  $$('[data-provider]').forEach((b) => b.classList.toggle('active', b.dataset.provider === (S.settings.provider || 'local')));
   renderModels();
   renderTools();
   renderPrograms();
@@ -71,39 +75,121 @@ $$('[data-goto]').forEach((b) => b.addEventListener('click', () => showTab(b.dat
 
 /* ------------------------------------------------------------ chat */
 
+function nearBottom() {
+  const t = $('#thread');
+  return t.scrollHeight - t.scrollTop - t.clientHeight < 120;
+}
+
+/** Follow the newest line, but never yank the thread while he is reading back. */
+function scrollToEnd() {
+  const t = $('#thread');
+  if (!t) return;
+  t.scrollTop = t.scrollHeight;
+}
+
 function addMsg(kind, text, cls) {
+  const stick = nearBottom();
   const node = el('div', { class: 'msg ' + kind + (cls ? ' ' + cls : ''), text });
   $('#thread').appendChild(node);
-  $('#thread').scrollTop = $('#thread').scrollHeight;
+  if (stick || kind === 'user') scrollToEnd();
   return node;
 }
 
 function addStep(html) {
+  const stick = nearBottom();
   const node = el('div', { class: 'step', html });
   $('#thread').appendChild(node);
-  $('#thread').scrollTop = $('#thread').scrollHeight;
+  if (stick) scrollToEnd();
   return node;
 }
 
-function thinkingNode() {
-  return addStep('<span class="typing"><span></span><span></span><span></span></span><span>' + tr('chat.thinking') + '</span>');
+/** One status line per turn, updated in place. Never a stack of "thinking" rows. */
+function startStatus(label) {
+  if (S.status) { setStatus(label); return S.status; }
+  const node = addStep('<span class="typing"><span></span><span></span><span></span></span><span class="statusText"></span>');
+  node.dataset.status = '1';
+  S.status = node;
+  S.statusLabel = label;
+  const t = node.querySelector('.statusText');
+  if (t) t.textContent = label;
+  return node;
+}
+
+function setStatus(label) {
+  S.statusLabel = label;
+  if (!S.status) { startStatus(label); return; }
+  const t = S.status.querySelector('.statusText');
+  if (t) t.textContent = label;
+}
+
+function endStatus() {
+  if (S.status) { S.status.remove(); }
+  S.status = null;
+}
+
+let turnTimer = null;
+let turnStarted = 0;
+
+/** A turn is never silent: the clock runs and Stop is always there. */
+function startTurnClock() {
+  turnStarted = Date.now();
+  const chip = $('#chatTimer');
+  const stop = $('#btnStop');
+  if (chip) chip.classList.remove('hidden');
+  if (stop) stop.classList.remove('hidden');
+  clearInterval(turnTimer);
+  const tick = () => {
+    const s = Math.round((Date.now() - turnStarted) / 1000);
+    const c = $('#chatTimer');
+    if (c) c.textContent = tr('chat.elapsed') + ' ' + s + tr('unit.sec');
+    if (S.status) {
+      const label = S.status.querySelector('.statusText');
+      if (label) label.textContent = (S.statusLabel || tr('chat.thinking')) + ' · ' + s + tr('unit.sec');
+    }
+  };
+  tick();
+  turnTimer = setInterval(tick, 1000);
+}
+
+function endTurnClock() {
+  clearInterval(turnTimer);
+  turnTimer = null;
+  const chip = $('#chatTimer');
+  const stop = $('#btnStop');
+  if (chip) { chip.classList.add('hidden'); chip.textContent = ''; }
+  if (stop) stop.classList.add('hidden');
+}
+
+async function runTurn(call, text) {
+  if (S.busy) return;
+  S.busy = true;
+  $('#send').disabled = true;
+  startStatus(tr('chat.thinking'));
+  startTurnClock();
+  try {
+    await call(text);
+  } catch (e) {
+    addMsg('mind', String(e.message || e), 'small');
+  } finally {
+    endStatus();
+    endTurnClock();
+    S.busy = false;
+    $('#send').disabled = false;
+    scrollToEnd();
+  }
 }
 
 async function sendMessage(text) {
   const value = String(text || '').trim();
-  if (!value || S.busy) return;
-  S.busy = true;
-  $('#send').disabled = true;
-  const t = thinkingNode();
-  try {
-    await window.soul.agent.ask(value);
-  } catch (e) {
-    addMsg('mind', String(e.message || e));
-  } finally {
-    if (t) t.remove();
-    S.busy = false;
-    $('#send').disabled = false;
-  }
+  if (!value) return;
+  S.lastUserText = value;
+  await runTurn((v) => window.soul.agent.ask(v), value);
+}
+
+/** After a cloud refusal: the same request, on his own model. */
+async function retryLocal() {
+  if (!S.lastUserText) return;
+  await runTurn((v) => window.soul.agent.askLocal(v), S.lastUserText);
 }
 
 $('#composer').addEventListener('submit', (e) => {
@@ -123,6 +209,9 @@ $('#input').addEventListener('keydown', (e) => {
 $('#input').addEventListener('input', (e) => {
   e.target.style.height = 'auto';
   e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px';
+});
+$('#btnStop').addEventListener('click', async () => {
+  try { await window.soul.agent.cancel(); } catch (e) { toast(String(e.message || e)); }
 });
 $('#btnReset').addEventListener('click', async () => {
   await window.soul.agent.reset();
@@ -150,8 +239,7 @@ window.soul.onEvent((ev) => {
     return;
   }
   if (ev.type === 'tool') {
-    const t = thinkingNode();
-    t.dataset.pending = '1';
+    setStatus(tr('chat.working') + ' ' + ev.name);
     const args = ev.args || {};
     const preview = args.command || args.path || args.url || args.host || JSON.stringify(args).slice(0, 80);
     addStep('<span class="pill">' + ev.name + '</span><span>' + String(preview).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</span>');
@@ -159,22 +247,40 @@ window.soul.onEvent((ev) => {
   }
   if (ev.type === 'toolResult') {
     const out = el('div', { class: 'toolOut' + (ev.ok ? '' : ' fail'), text: ev.text });
+    const stick = nearBottom();
     $('#thread').appendChild(out);
-    $('#thread').scrollTop = $('#thread').scrollHeight;
+    if (stick) scrollToEnd();
     return;
   }
   if (ev.type === 'answer') {
-    const old = $$('.step[data-pending="1"]');
-    old.forEach((n) => n.remove());
+    endStatus();
+    endTurnClock();
     addMsg('mind', ev.text);
     const meta = [];
-    if (ev.steps) meta.push(ev.steps + ' tools');
+    if (ev.steps) meta.push(ev.steps + ' ' + tr('chat.tools'));
     if (ev.ms) meta.push((ev.ms / 1000).toFixed(1) + 's');
-    if (ev.via === 'groq') meta.push(tr('chat.via.groq'));
+    if (ev.via) meta.push(tr('chat.via.' + ev.via));
     if (meta.length) addMsg('mind', meta.join(' · '), 'small');
+    if (ev.refused) {
+      const row = el('div', { class: 'step' }, []);
+      const b = el('button', { class: 'ghost', text: tr('chat.tryLocal') });
+      b.addEventListener('click', () => retryLocal());
+      row.appendChild(b);
+      $('#thread').appendChild(row);
+      scrollToEnd();
+    }
     return;
   }
+  if (ev.type === 'cancelled') {
+    endStatus();
+    endTurnClock();
+    addMsg('mind', String(ev.text || tr('chat.cancelled')), 'small');
+    return;
+  }
+  if (ev.type === 'turnStart') { startTurnClock(); return; }
+  if (ev.type === 'turnEnd') { endStatus(); endTurnClock(); return; }
   if (ev.type === 'error') {
+    endStatus();
     addMsg('mind', String(ev.text || ''), 'small');
     toast(String(ev.text || tr('toast.error')));
     return;
@@ -182,7 +288,7 @@ window.soul.onEvent((ev) => {
   if (ev.type === 'confirm') showConfirm(ev.request);
   if (ev.type === 'modelProgress') onModelProgress(ev.progress);
   if (ev.type === 'terminal') writeTerm(ev.data);
-  if (ev.type === 'terminalExit') { toast('session ended (' + (ev.info && ev.info.code) + ')'); S.termStarted = false; }
+  if (ev.type === 'terminalExit') { toast(tr('term.ended') + ' (' + (ev.info && ev.info.code) + ')'); S.termStarted = false; }
   if (ev.type === 'updateProgress') onUpdateProgress(ev.progress);
 });
 
@@ -439,14 +545,14 @@ $('#toolFilter').addEventListener('input', renderTools);
 
 /* ------------------------------------------------------------ models */
 
-function fmtGB(n) { return (n / 1e9).toFixed(2) + ' GB'; }
+function fmtGB(n) { return (n / 1e9).toFixed(2) + ' ' + tr('unit.gb'); }
 
 async function refreshModels() {
   try {
     S.models = await window.soul.models.state();
     renderModels();
     const st = await window.soul.llama.status();
-    $('#runtimeState').textContent = st.installed ? (st.running ? 'runtime · running' : 'runtime · ready') : tr('models.noRuntime');
+    $('#runtimeState').textContent = st.installed ? (st.running ? tr('models.runtimeRunning') : tr('models.runtimeReady')) : tr('models.noRuntime');
     $('#runtimeState').className = 'chip ' + (st.running ? 'ok' : (st.installed ? '' : 'warn'));
   } catch (e) {
     toast(String(e.message || e));
@@ -510,7 +616,7 @@ function renderModels() {
         el('div', { class: 'toolMeta' }, [
           el('span', { class: 'tag', text: m.params }),
           el('span', { class: 'tag', text: fmtGB(m.bytes) }),
-          el('span', { class: 'tag', text: '~' + m.ramGb + ' GB RAM' }),
+          el('span', { class: 'tag', text: '~' + m.ramGb + ' ' + tr('unit.gbRam') }),
           el('span', { class: 'tag', text: state }),
         ]),
       ]),
@@ -576,7 +682,7 @@ async function renderLog() {
   if (!rows.length) { host.appendChild(el('p', { class: 'hint', text: tr('log.empty') })); return; }
   rows.forEach((r) => {
     const time = el('time', { text: new Date(r.at).toLocaleTimeString() });
-    const ok = el('span', { class: r.ok ? 'ok' : 'fail', text: r.ok ? 'ok' : 'fail' });
+    const ok = el('span', { class: r.ok ? 'ok' : 'fail', text: r.ok ? tr('log.ok') : tr('log.fail') });
     host.appendChild(el('div', { class: 'logRow' }, [
       time,
       el('strong', { text: r.tool || '?' }),
@@ -596,6 +702,10 @@ function fillSettings() {
   $('#threads').value = S.settings.threads;
   $('#groqKey').value = S.settings.groqKey || '';
   $('#groqModel').value = S.settings.groqModel || '';
+  $('#geminiKey').value = S.settings.geminiKey || '';
+  $('#geminiModel').value = S.settings.geminiModel || '';
+  $('#openrouterKey').value = S.settings.openrouterKey || '';
+  $('#openrouterModel').value = S.settings.openrouterModel || '';
   $('#cloudFallback').checked = !!S.settings.cloudFallback;
   $('#updateRepo').value = S.settings.updateRepo || '';
   $('#updateToken').value = S.settings.updateToken || '';
@@ -612,6 +722,12 @@ $$('[data-ask]').forEach((b) => b.addEventListener('click', async () => {
   await window.soul.settings.set({ askLevel: b.dataset.ask });
   applyLang();
 }));
+$$('[data-provider]').forEach((b) => b.addEventListener('click', async () => {
+  S.settings.provider = b.dataset.provider;
+  await window.soul.settings.set({ provider: b.dataset.provider });
+  applyLang();
+  toast(tr('toast.saved'));
+}));
 $('#btnSaveRules').addEventListener('click', async () => {
   const rules = $('#rules').value.split('\n').map((s) => s.trim()).filter(Boolean);
   await window.soul.settings.set({
@@ -621,6 +737,10 @@ $('#btnSaveRules').addEventListener('click', async () => {
     threads: parseInt($('#threads').value, 10) || 0,
     groqKey: $('#groqKey').value.trim(),
     groqModel: $('#groqModel').value.trim(),
+    geminiKey: $('#geminiKey').value.trim(),
+    geminiModel: $('#geminiModel').value.trim(),
+    openrouterKey: $('#openrouterKey').value.trim(),
+    openrouterModel: $('#openrouterModel').value.trim(),
     cloudFallback: $('#cloudFallback').checked,
     updateRepo: $('#updateRepo').value.trim(),
     updateToken: $('#updateToken').value.trim(),
@@ -701,5 +821,5 @@ async function boot() {
 }
 
 boot().catch((e) => {
-  document.body.appendChild(el('pre', { text: 'boot failed: ' + (e && e.message ? e.message : e) }));
+  document.body.appendChild(el('pre', { text: tr('app.bootFailed') + ': ' + (e && e.message ? e.message : e) }));
 });

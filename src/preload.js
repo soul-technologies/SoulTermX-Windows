@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('soul', {
   },
   agent: {
     ask: (text) => call('agent:ask', text),
+    cancel: () => call('agent:cancel'),
+    askLocal: (text) => call('agent:askLocal', text),
     confirm: (approved) => call('agent:confirm', approved),
     reset: () => call('agent:reset'),
     escalate: (q) => call('agent:escalate', q),

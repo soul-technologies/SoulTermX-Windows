@@ -77,11 +77,86 @@ module.exports = function walkthrough({ getWin, outDir }) {
       }
     }
 
+
+    // 1.0.3: the conversation must scroll, and the composer must never leave the window.
+    const scrollCheck = await wc.executeJavaScript(`(async () => {
+      for (let i = 0; i < 40; i += 1) addMsg(i % 2 ? 'mind' : 'user', 'line ' + i + ' ' + 'x'.repeat(60));
+      await new Promise((r) => setTimeout(r, 400));
+      const t = document.getElementById('thread');
+      const c = document.getElementById('composer').getBoundingClientRect();
+      return {
+        scrollable: t.scrollHeight > t.clientHeight + 40,
+        atBottom: t.scrollHeight - t.scrollTop - t.clientHeight < 8,
+        composerVisible: c.bottom <= window.innerHeight + 1 && c.top > 0,
+        clientHeight: t.clientHeight,
+        scrollHeight: t.scrollHeight,
+      };
+    })()`);
+    fs.writeFileSync(path.join(dir, 'chat-full.png'), (await wc.capturePage()).toPNG());
+
+    // 1.0.3: reply language and provider are settings of their own, with English and local as defaults.
+    const settingsCheck = await wc.executeJavaScript(`(async () => {
+      document.querySelector('.navItem[data-tab="settings"]').click();
+      await new Promise((r) => setTimeout(r, 600));
+      const st = await window.soul.settings.get();
+      const prov = document.querySelector('[data-provider].active');
+      return {
+        provider: st.provider,
+        providerActive: prov && prov.dataset.provider,
+        cloudFields: ['groqKey', 'groqModel', 'geminiKey', 'geminiModel', 'openrouterKey', 'openrouterModel'].every((id) => !!document.getElementById(id)),
+        stopButton: !!document.getElementById('btnStop'),
+      };
+    })()`);
+    fs.writeFileSync(path.join(dir, 'settings-cloud.png'), (await wc.capturePage()).toPNG());
+    await wc.executeJavaScript(`document.querySelector('[data-provider="groq"]').scrollIntoView({ block: 'center' })`);
+    await wait(500);
+    fs.writeFileSync(path.join(dir, 'settings-provider.png'), (await wc.capturePage()).toPNG());
+
+    // The prompt itself: English by default, and the interface language never touches it.
+    const { systemPrompt, trimToBudget, approxChars, isRefusal, parseReply, sanitizeAnswer } = require('../src/main/agent');
+    // The four malformed lines he actually got from the 4B model.
+    const badLines = [
+      'n\\n{"tool":"sys_info","args":{}}\\{"answer":"DNS ok"}',
+      'n\\n{"tool":"net_adapters","args":{}}\\{"answer":"انت بتكلمني الآن"}',
+      'n\\n{"tool":"list_processes","args":{}}...{"answer":"done"}',
+      'n\\n{"tool":"event_log","args":{"limit":10,"level":"information"}}',
+    ];
+    const parsed = badLines.map((l) => parseReply(l));
+    const protocolCheck = {
+      toolsParsed: parsed.map((p) => (p.tool ? p.tool.name : null)),
+      argsParsed: parsed.map((p) => (p.tool ? p.tool.args : null)),
+      answersClean: parsed.every((p) => !p.answer || !/"tool"\s*:/.test(p.answer)),
+      noneRaw: parsed.every((p) => p.raw === false),
+      sanitizerHidesJson: !/\{\s*"tool"/.test(sanitizeAnswer('n\\n{"tool":"sys_info","args":{}}', true)),
+      plainAnswerKept: sanitizeAnswer('كل تمام يا أحمد', true) === 'كل تمام يا أحمد',
+    };
+    const enPrompt = systemPrompt({ replyLang: 'en', catalogue: 'TOOLS', rules: [], askLevel: 'always' });
+    const arPrompt = systemPrompt({ replyLang: 'ar', catalogue: 'TOOLS', rules: [], askLevel: 'always' });
+    const big = [{ role: 'system', content: 'S'.repeat(2000) }, { role: 'user', content: 'u1' }];
+    for (let i = 0; i < 30; i += 1) big.push({ role: 'assistant', content: 'a'.repeat(2000) }, { role: 'tool', tool_call_id: 't' + i, content: 'r'.repeat(3000) });
+    big.push({ role: 'user', content: 'the current question' });
+    trimToBudget(big, 6000);
+    const promptCheck = {
+      englishRule: /everything in English/i.test(enPrompt),
+      noArabicPersonaInEnglish: !/إنت SoulTerm X/.test(enPrompt),
+      arabicRule: /Egyptian Arabic/i.test(arPrompt),
+      arabicPromptIsArabic: /إنت SoulTerm X/.test(arPrompt),
+      trimmedChars: approxChars(big),
+      trimmedUnder: approxChars(big) <= 6500,
+      questionKept: big[big.length - 1].content === 'the current question',
+      refusalIsAnswer: isRefusal(Object.assign(new Error('HTTP 400: content_policy_violation'), { status: 400 })) === true,
+      networkIsNotRefusal: isRefusal(new Error('getaddrinfo ENOTFOUND api.groq.com')) === false,
+    };
+
     const report = {
       launchedNotepad: launched,
       launchTool: launchTool ? { name: launchTool.name, writes: launchTool.writes, titleAr: launchTool.titleAr } : null,
       programs: (programs || []).map((p) => ({ id: p.id, installed: p.installed, how: p.how })),
       approvalCardShown: cardShown,
+      scrollCheck,
+      settingsCheck,
+      promptCheck,
+      protocolCheck,
       at: new Date().toISOString(),
       platform: process.platform,
       shots,

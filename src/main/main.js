@@ -252,6 +252,16 @@ handle('llama:installRuntime', async () => {
 });
 
 handle('agent:ask', async (text) => agent.ask(String(text || '')));
+handle('agent:askLocal', async (text) => agent.ask(String(text || ''), { forceLocal: true }));
+handle('agent:cancel', async () => {
+  agent.cancel();
+  if (pendingConfirm) {
+    const { resolve } = pendingConfirm;
+    pendingConfirm = null;
+    resolve(false);
+  }
+  return true;
+});
 handle('agent:confirm', async (approved) => {
   if (pendingConfirm) {
     const { resolve } = pendingConfirm;

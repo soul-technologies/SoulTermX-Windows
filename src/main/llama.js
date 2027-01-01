@@ -230,7 +230,7 @@ class Llama {
     });
   }
 
-  post(urlPath, body, timeoutMs = 180000) {
+  post(urlPath, body, timeoutMs = 180000, abortRef) {
     const data = Buffer.from(JSON.stringify(body));
     return new Promise((resolve, reject) => {
       const req = http.request(this.base + urlPath, {
@@ -243,6 +243,9 @@ class Llama {
           try { resolve(JSON.parse(raw)); } catch (e) { reject(new Error('bad reply from the model: ' + raw.slice(0, 300))); }
         });
       });
+      if (abortRef) {
+        abortRef.destroy = (why) => { try { req.destroy(new Error(why || 'cancelled')); } catch (_) { /* already gone */ } };
+      }
       req.on('error', reject);
       req.setTimeout(timeoutMs, () => req.destroy(new Error('the model took too long')));
       req.write(data);
@@ -251,7 +254,7 @@ class Llama {
   }
 
   /** One chat completion with tool schemas; returns the assistant message. */
-  async chat({ messages, tools, temperature = 0.2, maxTokens = 512, stop }) {
+  async chat({ messages, tools, temperature = 0.2, maxTokens = 512, stop, abortRef, timeoutMs = 300000 }) {
     const body = {
       messages,
       temperature,
@@ -267,7 +270,7 @@ class Llama {
       body.tools = tools;
       body.tool_choice = 'auto';
     }
-    const res = await this.post('/v1/chat/completions', body);
+    const res = await this.post('/v1/chat/completions', body, timeoutMs, abortRef);
     if (!res || !res.choices || !res.choices[0]) {
       throw new Error('the model returned nothing usable');
     }
