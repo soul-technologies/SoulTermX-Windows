@@ -197,10 +197,18 @@ module.exports = function walkthrough({ getWin, outDir }) {
         },
       };
     })()`);
-    // A press must always leave a message behind: on this box it cannot elevate, so it must say so.
-    await wc.executeJavaScript(`document.querySelector('#btnWslSetup').click()`);
-    await new Promise((r) => setTimeout(r, 4000));
-    const pressCheck = await wc.executeJavaScript(`(() => { try { return { note: S.wslNote || '', text: document.querySelector('#wslText').textContent || '', busy: !!S.wslBusy, btnEnabled: !document.querySelector('#btnWslSetup').disabled, toastShown: !document.querySelector('#toast').classList.contains('hidden') }; } catch (e) { return { err: String(e && e.message || e) }; } })()`);
+    // A press must always leave a message behind. It is not pressed on Windows: there the press really
+    // installs Debian and would run for minutes on a shared runner, which is not a smoke test's job.
+    let pressCheck;
+    if (process.platform === 'win32') {
+      pressCheck = { skipped: 'windows: the press would really install Debian' };
+    } else {
+      await wc.executeJavaScript(`document.querySelector('#btnWslSetup').click()`);
+      await new Promise((r) => setTimeout(r, 4000));
+      pressCheck = await wc.executeJavaScript(`(() => { try { return { note: S.wslNote || '', text: document.querySelector('#wslText').textContent || '', busy: !!S.wslBusy, btnEnabled: !document.querySelector('#btnWslSetup').disabled, toastShown: !document.querySelector('#toast').classList.contains('hidden') }; } catch (e) { return { err: String(e && e.message || e) }; } })()`);
+    }
+    // Every code the main process can answer with must have a sentence in both languages.
+    const resultKeys = await wc.executeJavaScript(`(() => { const codes = ['ready','restart-needed','declined','failed','manual','already','cancelled']; const missing = codes.filter((c) => !WSL_RESULT[c] || tr(WSL_RESULT[c]) === WSL_RESULT[c]); return { codes: codes.length, missing }; })()`);
     // Render his state in the card and photograph it, so the line is judged from pixels, not strings.
     await wc.executeJavaScript(`document.querySelector('.navItem[data-tab="programs"]').click()`);
     await new Promise((r) => setTimeout(r, 1200));
@@ -263,6 +271,7 @@ module.exports = function walkthrough({ getWin, outDir }) {
       wslTextCheck,
       wslShot,
       pressCheck,
+      resultKeys,
       convCheck,
       at: new Date().toISOString(),
       platform: process.platform,

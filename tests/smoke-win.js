@@ -54,7 +54,9 @@ child.on('close', (code) => {
     if (!report.calc || report.calc !== '391') problems.push('the calculator tool returned ' + JSON.stringify(report.calc));
     if (!report.sysInfo || !/OS:/.test(report.sysInfo)) problems.push('sys_info returned nothing usable');
     if (!report.models || !report.models.models || report.models.models.length < 3) problems.push('the model catalogue did not load');
+    if (!report.resultKeys || report.resultKeys.missing.length) problems.push('a setup result has no sentence: ' + JSON.stringify(report.resultKeys && report.resultKeys.missing));
     if (!report.pressCheck) problems.push('the setup press was not checked');
+    else if (report.pressCheck.skipped) { /* Windows: the press would really install Debian */ }
     else {
       if (!report.pressCheck.note) problems.push('pressing "set up Debian" left no message on screen');
       if (report.pressCheck.busy) problems.push('the setup press left the button stuck busy');
