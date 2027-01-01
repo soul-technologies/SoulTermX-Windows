@@ -1,0 +1,606 @@
+'use strict';
+/* SoulTerm X for Windows - the window. It asks, the main process decides. */
+
+const S = {
+  lang: 'ar',
+  settings: {},
+  info: {},
+  tools: [],
+  models: null,
+  term: null,
+  termStarted: false,
+  busy: false,
+};
+
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+const tr = (key) => window.I18N.t(S.lang, key);
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'class') node.className = v;
+      else if (k === 'text') node.textContent = v;
+      else if (k === 'html') node.innerHTML = v;
+      else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v);
+    }
+  }
+  (children || []).forEach((c) => node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c));
+  return node;
+}
+
+function toast(text, ms) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.classList.remove('hidden');
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.add('hidden'), ms || 2600);
+}
+
+/* ------------------------------------------------------------ language */
+
+function applyLang() {
+  document.documentElement.lang = S.lang;
+  document.documentElement.dir = S.lang === 'ar' ? 'rtl' : 'ltr';
+  $$('[data-i18n]').forEach((n) => { n.textContent = tr(n.dataset.i18n); });
+  $$('[data-i18n-ph]').forEach((n) => { n.placeholder = tr(n.dataset.i18nPh); });
+  $$('[data-lang]').forEach((b) => b.classList.toggle('active', b.dataset.lang === S.lang));
+  $$('[data-ask]').forEach((b) => b.classList.toggle('active', b.dataset.ask === S.settings.askLevel));
+  renderModels();
+  renderTools();
+  renderLog();
+  updateMindState();
+}
+
+/* ------------------------------------------------------------ tabs */
+
+function showTab(name) {
+  $$('.navItem').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  $$('.panel').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + name));
+  if (name === 'terminal') ensureTerminal();
+  if (name === 'models') refreshModels();
+  if (name === 'log') renderLog();
+}
+
+$$('.navItem').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$$('[data-goto]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.goto)));
+
+/* ------------------------------------------------------------ chat */
+
+function addMsg(kind, text, cls) {
+  const node = el('div', { class: 'msg ' + kind + (cls ? ' ' + cls : ''), text });
+  $('#thread').appendChild(node);
+  $('#thread').scrollTop = $('#thread').scrollHeight;
+  return node;
+}
+
+function addStep(html) {
+  const node = el('div', { class: 'step', html });
+  $('#thread').appendChild(node);
+  $('#thread').scrollTop = $('#thread').scrollHeight;
+  return node;
+}
+
+function thinkingNode() {
+  return addStep('<span class="typing"><span></span><span></span><span></span></span><span>' + tr('chat.thinking') + '</span>');
+}
+
+async function sendMessage(text) {
+  const value = String(text || '').trim();
+  if (!value || S.busy) return;
+  S.busy = true;
+  $('#send').disabled = true;
+  const t = thinkingNode();
+  try {
+    await window.soul.agent.ask(value);
+  } catch (e) {
+    addMsg('mind', String(e.message || e));
+  } finally {
+    if (t) t.remove();
+    S.busy = false;
+    $('#send').disabled = false;
+  }
+}
+
+$('#composer').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = $('#input');
+  const v = input.value;
+  input.value = '';
+  input.style.height = 'auto';
+  sendMessage(v);
+});
+$('#input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    $('#composer').dispatchEvent(new Event('submit'));
+  }
+});
+$('#input').addEventListener('input', (e) => {
+  e.target.style.height = 'auto';
+  e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px';
+});
+$('#btnReset').addEventListener('click', async () => {
+  await window.soul.agent.reset();
+  $('#thread').innerHTML = '';
+  toast(tr('toast.saved'));
+});
+$('#btnEscalate').addEventListener('click', async () => {
+  const last = $$('.msg.user').pop();
+  if (!last) return toast(tr('toast.error'));
+  try {
+    const answer = await window.soul.agent.escalate(last.textContent);
+    addMsg('mind', answer, 'small');
+  } catch (e) {
+    toast(String(e.message || e));
+  }
+});
+
+/* events from the main process */
+window.soul.onEvent((ev) => {
+  if (!ev || !ev.type) return;
+  if (ev.type === 'user') { addMsg('user', ev.text); return; }
+  if (ev.type === 'status') {
+    if (ev.phase === 'ready') { updateMindState(); return; }
+    if (ev.phase) updateMindState();
+    return;
+  }
+  if (ev.type === 'tool') {
+    const t = thinkingNode();
+    t.dataset.pending = '1';
+    const args = ev.args || {};
+    const preview = args.command || args.path || args.url || args.host || JSON.stringify(args).slice(0, 80);
+    addStep('<span class="pill">' + ev.name + '</span><span>' + String(preview).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])) + '</span>');
+    return;
+  }
+  if (ev.type === 'toolResult') {
+    const out = el('div', { class: 'toolOut' + (ev.ok ? '' : ' fail'), text: ev.text });
+    $('#thread').appendChild(out);
+    $('#thread').scrollTop = $('#thread').scrollHeight;
+    return;
+  }
+  if (ev.type === 'answer') {
+    const old = $$('.step[data-pending="1"]');
+    old.forEach((n) => n.remove());
+    addMsg('mind', ev.text);
+    const meta = [];
+    if (ev.steps) meta.push(ev.steps + ' tools');
+    if (ev.ms) meta.push((ev.ms / 1000).toFixed(1) + 's');
+    if (ev.via === 'groq') meta.push(tr('chat.via.groq'));
+    if (meta.length) addMsg('mind', meta.join(' · '), 'small');
+    return;
+  }
+  if (ev.type === 'error') {
+    addMsg('mind', String(ev.text || ''), 'small');
+    toast(String(ev.text || tr('toast.error')));
+    return;
+  }
+  if (ev.type === 'confirm') showConfirm(ev.request);
+  if (ev.type === 'modelProgress') onModelProgress(ev.progress);
+  if (ev.type === 'terminal') writeTerm(ev.data);
+  if (ev.type === 'terminalExit') { toast('session ended (' + (ev.info && ev.info.code) + ')'); S.termStarted = false; }
+  if (ev.type === 'updateProgress') onUpdateProgress(ev.progress);
+});
+
+function showConfirm(req) {
+  const body = $('#confirmBody');
+  const verdict = tr('confirm.verdict.' + (req.verdict || 'unknown'));
+  const lines = [];
+  lines.push(req.title + '  (' + verdict + ')');
+  if (req.command) lines.push('');
+  if (req.command) lines.push(String(req.command));
+  const rest = Object.assign({}, req.args || {});
+  delete rest.command;
+  const extra = Object.keys(rest);
+  if (extra.length) {
+    lines.push('');
+    extra.forEach((k) => lines.push(k + ': ' + String(rest[k]).slice(0, 300)));
+  }
+  body.textContent = lines.join('\n');
+  $('#confirmModal').classList.remove('hidden');
+}
+$('#confirmYes').addEventListener('click', async () => {
+  $('#confirmModal').classList.add('hidden');
+  await window.soul.agent.confirm(true);
+});
+$('#confirmNo').addEventListener('click', async () => {
+  $('#confirmModal').classList.add('hidden');
+  await window.soul.agent.confirm(false);
+});
+
+/* ------------------------------------------------------------ terminal */
+
+function loadCss(href) {
+  return new Promise((resolve) => {
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = href;
+    l.onload = resolve;
+    l.onerror = resolve;
+    document.head.appendChild(l);
+  });
+}
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('could not load ' + src));
+    document.head.appendChild(s);
+  });
+}
+
+async function ensureTerminal() {
+  if (S.termStarted) return;
+  S.termStarted = true;
+  const host = $('#termHost');
+  host.innerHTML = '';
+  const kind = $('#termKind').value;
+  try {
+    if (!window.Terminal) {
+      const vendor = (name) => 'vendor/' + name;
+      const nodePath = (p) => '../../node_modules/' + p;
+      try {
+        await loadCss(vendor('xterm.css'));
+        await loadScript(vendor('xterm.js'));
+        await loadScript(vendor('addon-fit.js'));
+      } catch (_) {
+        await loadCss(nodePath('@xterm/xterm/css/xterm.css'));
+        await loadScript(nodePath('@xterm/xterm/lib/xterm.js'));
+        await loadScript(nodePath('@xterm/addon-fit/lib/addon-fit.js'));
+      }
+    }
+    const term = new window.Terminal({
+      fontFamily: '"Cascadia Mono", Consolas, monospace',
+      fontSize: 13,
+      theme: { background: '#05090d', foreground: '#d7e5f2', cursor: '#3ddc97', selectionBackground: '#1c3b4a' },
+      cursorBlink: true,
+      convertEol: true,
+      scrollback: 4000,
+    });
+    const fit = window.FitAddon ? new window.FitAddon.FitAddon() : null;
+    if (fit) term.loadAddon(fit);
+    term.open(host);
+    if (fit) { try { fit.fit(); } catch (_) { /* ignore */ } }
+    S.term = term;
+    term.onData((d) => window.soul.term.write(d));
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === 'keydown' && e.ctrlKey && e.key.toLowerCase() === 'v') {
+        navigator.clipboard.readText().then((txt) => window.soul.term.write(txt)).catch(() => {});
+        return false;
+      }
+      return true;
+    });
+    window.addEventListener('resize', () => { if (fit) { try { fit.fit(); } catch (_) { /* ignore */ } } });
+    const st = await window.soul.term.start(kind, term.cols, term.rows);
+    $('#termMode').textContent = st.mode === 'pty' ? 'pty · ' + st.label : 'pipe · ' + st.label;
+    $('#termMode').className = 'chip ' + (st.mode === 'pty' ? 'ok' : 'warn');
+  } catch (e) {
+    // No xterm: still give him a working shell, printed as text.
+    const pre = el('pre', { class: 'toolOut', text: '' });
+    pre.style.height = '100%';
+    pre.style.maxHeight = 'none';
+    host.appendChild(pre);
+    const st = await window.soul.term.start(kind, 100, 30);
+    $('#termMode').textContent = 'text · ' + st.label;
+    $('#termMode').className = 'chip warn';
+    S.fallbackPre = pre;
+    const input = el('input', { class: 'filter', placeholder: 'command…' });
+    host.appendChild(input);
+    input.addEventListener('keydown', async (e) => {
+      if (e.key === 'Enter') {
+        await window.soul.term.write(input.value + '\r');
+        input.value = '';
+      }
+    });
+  }
+}
+
+function writeTerm(data) {
+  if (S.term) S.term.write(data);
+  else if (S.fallbackPre) {
+    S.fallbackPre.textContent += data;
+    S.fallbackPre.scrollTop = S.fallbackPre.scrollHeight;
+  }
+}
+
+$('#termRestart').addEventListener('click', async () => {
+  S.termStarted = false;
+  if (S.term) { try { S.term.dispose(); } catch (_) { /* ignore */ } S.term = null; }
+  await window.soul.term.start($('#termKind').value, 100, 30);
+  ensureTerminal();
+});
+$('#termKind').addEventListener('change', async () => {
+  S.termStarted = false;
+  if (S.term) { try { S.term.dispose(); } catch (_) { /* ignore */ } S.term = null; }
+  ensureTerminal();
+});
+
+/* ------------------------------------------------------------ tools */
+
+function renderTools() {
+  const host = $('#toolList');
+  if (!host) return;
+  const filter = ($('#toolFilter') && $('#toolFilter').value || '').toLowerCase();
+  host.innerHTML = '';
+  const groups = {};
+  S.tools.forEach((t) => {
+    if (filter && !(t.name + ' ' + t.titleEn + ' ' + t.titleAr + ' ' + t.desc).toLowerCase().includes(filter)) return;
+    (groups[t.category] = groups[t.category] || []).push(t);
+  });
+  Object.keys(groups).forEach((cat) => {
+    const sample = groups[cat][0];
+    host.appendChild(el('h2', { class: 'hint', text: S.lang === 'ar' ? sample.categoryAr : sample.categoryEn }));
+    groups[cat].forEach((t) => {
+      const sw = el('button', { class: 'switch' + (t.enabled ? ' on' : ''), title: t.enabled ? tr('tools.on') : tr('tools.off') });
+      sw.addEventListener('click', async () => {
+        const off = S.settings.enabledTools;
+        const all = S.tools.map((x) => x.name);
+        let list = Array.isArray(off) ? off.slice() : all.slice();
+        if (list.includes(t.name)) list = list.filter((n) => n !== t.name);
+        else list.push(t.name);
+        S.settings.enabledTools = list.length === all.length ? null : list;
+        await window.soul.settings.set({ enabledTools: S.settings.enabledTools });
+        S.tools.forEach((x) => { if (x.name === t.name) x.enabled = list.includes(t.name); });
+        renderTools();
+      });
+      const tags = el('div', { class: 'toolMeta' }, [
+        el('span', { class: 'tag', text: t.name }),
+        el('span', { class: 'tag' + (t.writes ? ' writes' : ''), text: t.writes ? tr('tools.writes') : 'read' }),
+      ]);
+      if (t.params && t.params.length) tags.appendChild(el('span', { class: 'tag', text: t.params.map((p) => p.name + (p.required ? '!' : '')).join(', ') }));
+      if (t.needs) tags.appendChild(el('span', { class: 'tag', text: t.needs }));
+      host.appendChild(el('div', { class: 'toolCard' }, [
+        el('div', {}, [
+          el('h3', { text: S.lang === 'ar' ? t.titleAr : t.titleEn }),
+          el('p', { text: t.desc }),
+          tags,
+        ]),
+        sw,
+      ]));
+    });
+  });
+  if (!host.children.length) host.appendChild(el('p', { class: 'hint', text: '—' }));
+}
+$('#toolFilter').addEventListener('input', renderTools);
+
+/* ------------------------------------------------------------ models */
+
+function fmtGB(n) { return (n / 1e9).toFixed(2) + ' GB'; }
+
+async function refreshModels() {
+  try {
+    S.models = await window.soul.models.state();
+    renderModels();
+    const st = await window.soul.llama.status();
+    $('#runtimeState').textContent = st.installed ? (st.running ? 'runtime · running' : 'runtime · ready') : tr('models.noRuntime');
+    $('#runtimeState').className = 'chip ' + (st.running ? 'ok' : (st.installed ? '' : 'warn'));
+  } catch (e) {
+    toast(String(e.message || e));
+  }
+}
+
+function renderModels() {
+  const host = $('#modelList');
+  if (!host || !S.models) return;
+  host.innerHTML = '';
+  S.models.models.forEach((m) => {
+    const title = S.lang === 'ar' ? m.nameAr : m.name;
+    const about = S.lang === 'ar' ? m.aboutAr : m.about;
+    const state = m.installed ? tr('models.installed') : (m.partial ? tr('models.downloading') : tr('models.notInstalled'));
+    const actions = el('div', { class: 'modelActions' });
+    if (!m.installed) {
+      actions.appendChild(el('button', {
+        class: 'primary',
+        text: m.partial ? tr('models.install') + ' (' + fmtGB(m.bytesOnDisk) + ')' : tr('models.install'),
+        onclick: async () => {
+          try {
+            await window.soul.models.download(m.id);
+            await refreshModels();
+            toast(tr('toast.saved'));
+          } catch (e) { toast(String(e.message || e)); }
+        },
+      }));
+    } else {
+      if (m.selected) actions.appendChild(el('span', { class: 'chip ok', text: tr('models.selected') }));
+      else actions.appendChild(el('button', {
+        class: 'ghost', text: tr('models.select'), onclick: async () => { await window.soul.models.select(m.id); await refreshModels(); },
+      }));
+      actions.appendChild(el('button', {
+        class: 'ghost', text: tr('models.remove'), onclick: async () => { await window.soul.models.remove(m.id); await refreshModels(); },
+      }));
+    }
+    host.appendChild(el('div', { class: 'modelCard' + (m.selected ? ' sel' : '') }, [
+      el('div', {}, [
+        el('h3', { text: title + ' · ' + m.quant }),
+        el('p', { text: about }),
+        el('div', { class: 'toolMeta' }, [
+          el('span', { class: 'tag', text: m.params }),
+          el('span', { class: 'tag', text: fmtGB(m.bytes) }),
+          el('span', { class: 'tag', text: '~' + m.ramGb + ' GB RAM' }),
+          el('span', { class: 'tag', text: state }),
+        ]),
+      ]),
+      actions,
+    ]));
+  });
+  const startBtn = el('div', { class: 'modelActions' }, [
+    el('button', {
+      class: 'primary',
+      text: tr('models.start'),
+      onclick: async () => {
+        try {
+          await window.soul.llama.start({});
+          await refreshModels();
+          updateMindState();
+        } catch (e) { toast(String(e.message || e)); }
+      },
+    }),
+    el('button', {
+      class: 'ghost', text: tr('models.stop'), onclick: async () => { await window.soul.llama.stop(); await refreshModels(); updateMindState(); },
+    }),
+  ]);
+  host.appendChild(startBtn);
+}
+
+let progressTimer = null;
+function onModelProgress(p) {
+  if (!p) return;
+  const box = $('#modelProgress');
+  box.classList.remove('hidden');
+  const pct = p.total ? Math.min(100, Math.round((p.got / p.total) * 100)) : 0;
+  box.querySelector('.bar span').style.width = pct + '%';
+  const label = p.phase === 'verify' ? tr('models.verifying') : tr('models.downloading');
+  box.querySelector('small').textContent = label + ' ' + pct + '% · ' + fmtGB(p.got) + (p.total ? ' / ' + fmtGB(p.total) : '');
+  clearTimeout(progressTimer);
+  if (p.phase === 'done') {
+    progressTimer = setTimeout(() => { box.classList.add('hidden'); refreshModels(); }, 900);
+  }
+}
+
+function updateMindState() {
+  const ready = S.models && S.models.ready;
+  $('#mindDot').className = 'dot ' + (ready ? 'on' : 'off');
+  $('#mindState').textContent = ready ? tr('mind.ready') : tr('mind.none');
+  $('#noModelBanner').classList.toggle('hidden', !!ready);
+}
+
+/* ------------------------------------------------------------ log */
+
+async function renderLog() {
+  const host = $('#logList');
+  if (!host) return;
+  const rows = await window.soul.log.list(200);
+  host.innerHTML = '';
+  if (!rows.length) { host.appendChild(el('p', { class: 'hint', text: tr('log.empty') })); return; }
+  rows.forEach((r) => {
+    const time = el('time', { text: new Date(r.at).toLocaleTimeString() });
+    const ok = el('span', { class: r.ok ? 'ok' : 'fail', text: r.ok ? 'ok' : 'fail' });
+    host.appendChild(el('div', { class: 'logRow' }, [
+      time,
+      el('strong', { text: r.tool || '?' }),
+      ok,
+      el('span', { text: String(r.note || '').slice(0, 240) }),
+    ]));
+  });
+}
+$('#btnClearLog').addEventListener('click', async () => { await window.soul.log.clear(); renderLog(); });
+
+/* ------------------------------------------------------------ settings */
+
+function fillSettings() {
+  $('#rules').value = (S.settings.rules || []).join('\n');
+  $('#maxSteps').value = S.settings.maxSteps;
+  $('#temperature').value = S.settings.temperature;
+  $('#threads').value = S.settings.threads;
+  $('#groqKey').value = S.settings.groqKey || '';
+  $('#groqModel').value = S.settings.groqModel || '';
+  $('#cloudFallback').checked = !!S.settings.cloudFallback;
+  $('#updateRepo').value = S.settings.updateRepo || '';
+  $('#updateToken').value = S.settings.updateToken || '';
+}
+
+$$('[data-lang]').forEach((b) => b.addEventListener('click', async () => {
+  S.lang = b.dataset.lang;
+  S.settings.lang = S.lang;
+  await window.soul.settings.set({ lang: S.lang });
+  applyLang();
+}));
+$$('[data-ask]').forEach((b) => b.addEventListener('click', async () => {
+  S.settings.askLevel = b.dataset.ask;
+  await window.soul.settings.set({ askLevel: b.dataset.ask });
+  applyLang();
+}));
+$('#btnSaveRules').addEventListener('click', async () => {
+  const rules = $('#rules').value.split('\n').map((s) => s.trim()).filter(Boolean);
+  await window.soul.settings.set({
+    rules,
+    maxSteps: parseInt($('#maxSteps').value, 10) || 6,
+    temperature: parseFloat($('#temperature').value) || 0.2,
+    threads: parseInt($('#threads').value, 10) || 0,
+    groqKey: $('#groqKey').value.trim(),
+    groqModel: $('#groqModel').value.trim(),
+    cloudFallback: $('#cloudFallback').checked,
+    updateRepo: $('#updateRepo').value.trim(),
+    updateToken: $('#updateToken').value.trim(),
+  });
+  S.settings = await window.soul.settings.get();
+  toast(tr('toast.saved'));
+});
+
+$('#btnRuntime').addEventListener('click', async () => {
+  try {
+    await window.soul.llama.installRuntime();
+    toast(tr('toast.saved'));
+    refreshModels();
+  } catch (e) { toast(String(e.message || e)); }
+});
+
+let lastUpdate = null;
+$('#btnCheckUpdates').addEventListener('click', async () => {
+  const box = $('#updateBox');
+  box.textContent = tr('updates.checking');
+  try {
+    const info = await window.soul.updater.check();
+    lastUpdate = info;
+    if (!info.newer) { box.textContent = tr('updates.none') + ' (' + info.latest + ')'; return; }
+    box.innerHTML = '';
+    box.appendChild(el('div', { text: tr('updates.available') + ': ' + info.latest }));
+    if (info.notes) box.appendChild(el('pre', { class: 'toolOut', text: info.notes }));
+    const btn = el('button', { class: 'primary', text: tr('updates.download') });
+    btn.addEventListener('click', async () => {
+      try {
+        const zip = await window.soul.updater.download(info);
+        const applied = await window.soul.updater.apply(zip, info.latest);
+        box.appendChild(el('div', { class: 'hint', text: tr('updates.done') }));
+        if (applied && applied.script) {
+          box.appendChild(el('div', { class: 'hint', text: applied.script }));
+        }
+      } catch (e) { toast(String(e.message || e)); }
+    });
+    box.appendChild(btn);
+  } catch (e) {
+    const msg = String(e.message || e);
+    box.textContent = /not found|refused|token/i.test(msg) ? tr('updates.private') : msg;
+  }
+});
+
+function onUpdateProgress(p) {
+  if (!p) return;
+  const pct = p.total ? Math.round((p.got / p.total) * 100) : 0;
+  const box = $('#updateBox');
+  if (box) box.textContent = tr('updates.download') + ' ' + pct + '%';
+}
+
+/* ------------------------------------------------------------ boot */
+
+async function boot() {
+  S.settings = await window.soul.settings.get();
+  S.lang = S.settings.lang || 'ar';
+  S.info = await window.soul.info();
+  S.tools = await window.soul.tools.list();
+  $('#version').textContent = 'v' + S.info.version;
+  $('#aboutLine').textContent = 'v' + S.info.version + ' · ' + S.info.platform + ' ' + S.info.arch +
+    ' · ' + S.info.cpus + ' cores · ' + S.info.ramGb + ' GB RAM' +
+    (S.info.wsl && S.info.wsl.available ? ' · WSL: ' + (S.info.wsl.distros || []).join(', ') : ' · WSL: not found');
+  fillSettings();
+  await refreshModels();
+  applyLang();
+  updateMindState();
+  if (!S.settings.onboardingDone) {
+    addMsg('mind', S.lang === 'ar'
+      ? 'أهلاً يا أحمد. أنا SoulTerm X على الكمبيوتر. ثبّت موديل من تبويب الموديلات وأنا أبدأ أنفّذ.'
+      : 'Welcome, Ahmed. This is SoulTerm X on the PC. Install a model from the Models tab and I start doing the work.');
+    await window.soul.settings.set({ onboardingDone: true });
+  }
+  // Start the mind by itself if a model is already installed.
+  if (S.models && S.models.ready) {
+    window.soul.llama.start({}).then(() => { updateMindState(); refreshModels(); }).catch(() => {});
+  }
+}
+
+boot().catch((e) => {
+  document.body.appendChild(el('pre', { text: 'boot failed: ' + (e && e.message ? e.message : e) }));
+});

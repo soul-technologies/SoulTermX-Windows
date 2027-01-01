@@ -1,0 +1,248 @@
+'use strict';
+/**
+ * SoulTerm X for Windows - the main process.
+ *
+ * Everything that touches the machine lives here: the terminal, the tools, the model runtime and the
+ * updater. The window is only a view: it asks, this side decides.
+ */
+
+const { app, BrowserWindow, ipcMain, shell, dialog, nativeTheme } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+const { Store } = require('./store');
+const tools = require('./tools');
+const { Llama } = require('./llama');
+const { Models } = require('./models');
+const { Agent } = require('./agent');
+const { Terminal } = require('./terminal');
+const { Updater } = require('./updater');
+
+const VERSION = require('../../package.json').version;
+const dataDir = app.getPath('userData');
+const modelsDir = path.join(dataDir, 'models');
+
+let win = null;
+let store = null;
+let llama = null;
+let models = null;
+let agent = null;
+let terminal = null;
+let updater = null;
+let pendingConfirm = null;
+const actionLog = [];
+
+function logEntry(entry) {
+  const row = Object.assign({ at: new Date().toISOString() }, entry);
+  actionLog.push(row);
+  if (actionLog.length > 500) actionLog.shift();
+  try {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.appendFileSync(path.join(dataDir, 'actions.jsonl'), JSON.stringify(row) + '\n');
+  } catch (_) { /* logging must never break the app */ }
+}
+
+function send(event) {
+  if (win && !win.isDestroyed()) win.webContents.send('mind:event', event);
+}
+
+function boot() {
+  store = new Store(dataDir);
+  llama = new Llama({ root: dataDir, onStatus: (s) => send({ type: 'status', text: s.message, phase: s.phase }) });
+  models = new Models({
+    dir: modelsDir,
+    store,
+    onProgress: (p) => send({ type: 'modelProgress', progress: p }),
+  });
+  agent = new Agent({
+    llama,
+    tools,
+    store,
+    models,
+    log: logEntry,
+    onEvent: send,
+    confirm: (req) => new Promise((resolve) => {
+      pendingConfirm = { req, resolve };
+      send({ type: 'confirm', request: req });
+    }),
+  });
+  terminal = new Terminal({
+    onData: (d) => send({ type: 'terminal', data: d }),
+    onExit: (e) => send({ type: 'terminalExit', info: e }),
+  });
+  updater = new Updater({
+    version: VERSION,
+    store,
+    dataDir,
+    appDir: path.dirname(app.getPath('exe')),
+    onProgress: (p) => send({ type: 'updateProgress', progress: p }),
+  });
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 840,
+    minWidth: 900,
+    minHeight: 600,
+    backgroundColor: '#0b0f14',
+    show: false,
+    title: 'SoulTerm X',
+    icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+    },
+  });
+  win.setMenuBarVisibility(false);
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  if (process.env.SOUL_SMOKE) {
+    const walk = require('../../tests/walkthrough');
+    win.webContents.once('did-finish-load', () => {
+      walk({ getWin: () => win, outDir: process.env.SOUL_SMOKE_DIR })
+        .then((r) => { console.log('SMOKE_OK ' + JSON.stringify({ shots: r.shots.length, tools: r.tools, calc: r.calc })); app.exit(0); })
+        .catch((e) => { console.error('SMOKE_FAIL ' + (e && e.stack ? e.stack : e)); app.exit(2); });
+    });
+  }
+  win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+}
+
+app.whenReady().then(() => {
+  boot();
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (terminal) terminal.stop();
+  if (llama) llama.stop();
+  if (process.platform !== 'darwin') app.quit();
+});
+
+/* ---------------------------------------------------------------- IPC */
+
+const handle = (channel, fn) => ipcMain.handle(channel, async (_e, ...args) => {
+  try {
+    return { ok: true, value: await fn(...args) };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) ? e.message : String(e) };
+  }
+});
+
+handle('app:info', async () => ({
+  version: VERSION,
+  platform: process.platform,
+  arch: process.arch,
+  electron: process.versions.electron,
+  node: process.versions.node,
+  dataDir,
+  modelsDir,
+  hostname: os.hostname(),
+  cpus: os.cpus().length,
+  ramGb: Math.round(os.totalmem() / 1e9 * 10) / 10,
+  freeRamGb: Math.round(os.freemem() / 1e9 * 10) / 10,
+  wsl: await tools.wslAvailable(),
+  terminalMode: terminal.mode,
+  user: os.userInfo().username,
+}));
+
+handle('settings:get', async () => store.get());
+handle('settings:set', async (patch) => {
+  store.set(patch);
+  return store.get();
+});
+
+handle('tools:list', async () => tools.TOOLS.map((t) => ({
+  name: t.name,
+  category: t.category,
+  categoryEn: tools.CATEGORIES[t.category].en,
+  categoryAr: tools.CATEGORIES[t.category].ar,
+  titleEn: t.titleEn,
+  titleAr: t.titleAr,
+  desc: t.desc,
+  params: t.params,
+  writes: !!t.writes,
+  danger: t.danger || '',
+  example: t.example || {},
+  needs: t.needs || '',
+  enabled: agent.toolEnabled()(t.name),
+})));
+
+handle('tools:run', async (name, args) => {
+  const verdict = (name === 'run_command' || name === 'wsl_run') ? tools.classify((args || {}).command) : '';
+  const out = await tools.execute(name, args || {}, agent.toolEnabled());
+  logEntry({ tool: name, args, ok: out.ok, note: out.text.slice(0, 400), verdict, manual: true });
+  return out;
+});
+
+handle('models:state', async () => models.state());
+handle('models:download', async (id) => models.download(id));
+handle('models:remove', async (id) => models.remove(id));
+handle('models:select', async (id) => {
+  models.select(id);
+  return models.state();
+});
+
+handle('llama:status', async () => llama.status());
+handle('llama:start', async (opts) => {
+  const m = models.selectedModel();
+  if (!m) throw new Error('no model is installed yet');
+  if (!llama.installed()) await llama.installRuntime();
+  await llama.start(models.pathOf(m), {
+    ctx: (opts && opts.ctx) || store.get('ctx', 4096),
+    threads: store.get('threads', 0) || undefined,
+  });
+  return llama.status();
+});
+handle('llama:stop', async () => {
+  await llama.stop();
+  return llama.status();
+});
+handle('llama:installRuntime', async () => {
+  await llama.installRuntime();
+  return llama.status();
+});
+
+handle('agent:ask', async (text) => agent.ask(String(text || '')));
+handle('agent:confirm', async (approved) => {
+  if (pendingConfirm) {
+    const { resolve } = pendingConfirm;
+    pendingConfirm = null;
+    resolve(!!approved);
+  }
+  return true;
+});
+handle('agent:reset', async () => {
+  agent.reset();
+  return true;
+});
+handle('agent:escalate', async (question) => agent.escalate(question));
+
+handle('terminal:start', async (kind, cols, rows) => terminal.start(kind, cols, rows));
+handle('terminal:write', async (data) => terminal.write(data));
+handle('terminal:resize', async (cols, rows) => { terminal.resize(cols, rows); return true; });
+handle('terminal:status', async () => terminal.status());
+
+handle('log:list', async (limit) => actionLog.slice(-(limit || 200)).reverse());
+handle('log:clear', async () => { actionLog.length = 0; return true; });
+
+handle('updater:check', async () => updater.check());
+handle('updater:download', async (info) => updater.downloadLatest(info));
+handle('updater:apply', async (zip, version) => updater.apply(zip, version));
+handle('app:openExternal', async (url) => { await shell.openExternal(String(url)); return true; });
+handle('app:openPath', async (p) => { shell.showItemInFolder(String(p)); return true; });
+handle('app:chooseFolder', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+  return r.canceled ? '' : r.filePaths[0];
+});
+handle('app:quit', async () => { app.quit(); return true; });
+handle('app:restart', async () => { app.relaunch(); app.exit(0); return true; });

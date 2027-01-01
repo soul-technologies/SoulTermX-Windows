@@ -1,0 +1,28 @@
+{
+  "name": "soultermx-windows",
+  "productName": "SoulTerm X",
+  "version": "1.0.0",
+  "description": "SoulTerm X for Windows - an on-device agent for the desktop",
+  "author": {
+    "name": "Soul Technologies",
+    "email": "soul.technologies@users.noreply.github.com"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "node tests/smoke.js",
+    "pack:win": "node build/pack-win.js"
+  },
+  "dependencies": {
+    "@homebridge/node-pty-prebuilt-multiarch": "^0.15.0",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.3",
+    "resedit": "^2.0.3"
+  }
+}

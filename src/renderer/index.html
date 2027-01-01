@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self';" />
+  <title>SoulTerm X</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="rail">
+      <div class="brand">
+        <div class="logo">SX</div>
+        <div class="brandText">
+          <strong>SoulTerm X</strong>
+          <span data-i18n="brand.sub">Soul Technologies</span>
+        </div>
+      </div>
+      <nav id="nav">
+        <button class="navItem active" data-tab="chat"><i>◆</i><span data-i18n="nav.chat">Chat</span></button>
+        <button class="navItem" data-tab="terminal"><i>▮</i><span data-i18n="nav.terminal">Terminal</span></button>
+        <button class="navItem" data-tab="tools"><i>⚒</i><span data-i18n="nav.tools">Tools</span></button>
+        <button class="navItem" data-tab="models"><i>◍</i><span data-i18n="nav.models">Models</span></button>
+        <button class="navItem" data-tab="log"><i>≡</i><span data-i18n="nav.log">Action log</span></button>
+        <button class="navItem" data-tab="settings"><i>⚙</i><span data-i18n="nav.settings">Settings</span></button>
+      </nav>
+      <div class="railFoot">
+        <div id="mindDot" class="dot off" title="model state"></div>
+        <span id="mindState" data-i18n="mind.none">No model</span>
+        <span id="version" class="version"></span>
+      </div>
+    </aside>
+
+    <main id="main">
+      <!-- chat -->
+      <section class="panel active" id="panel-chat">
+        <header class="panelHead">
+          <div>
+            <h1 data-i18n="chat.title">The mind</h1>
+            <p id="chatSub" data-i18n="chat.sub">Ask, and it acts.</p>
+          </div>
+          <div class="headActions">
+            <button class="ghost" id="btnReset" data-i18n="chat.reset">New conversation</button>
+            <button class="ghost" id="btnEscalate" data-i18n="chat.escalate">Ask the bigger model</button>
+          </div>
+        </header>
+        <div id="thread"></div>
+        <div id="noModelBanner" class="banner hidden">
+          <span data-i18n="chat.noModel">No model is installed yet, so the mind cannot think. Everything else in the app still works.</span>
+          <button class="link" data-goto="models" data-i18n="chat.installNow">Install a model</button>
+        </div>
+        <form id="composer">
+          <textarea id="input" rows="1" data-i18n-ph="chat.placeholder" placeholder="اكتب أو الصق هنا…"></textarea>
+          <button id="send" class="primary" type="submit" data-i18n="chat.send">Send</button>
+        </form>
+      </section>
+
+      <!-- terminal -->
+      <section class="panel" id="panel-terminal">
+        <header class="panelHead">
+          <div>
+            <h1 data-i18n="term.title">Terminal</h1>
+            <p data-i18n="term.sub">Your own typing runs immediately. Only what the mind picks asks first.</p>
+          </div>
+          <div class="headActions">
+            <select id="termKind">
+              <option value="powershell">PowerShell</option>
+              <option value="cmd">cmd</option>
+              <option value="wsl">Debian (WSL)</option>
+            </select>
+            <button class="ghost" id="termRestart" data-i18n="term.restart">Restart</button>
+          </div>
+        </header>
+        <div id="termHost"></div>
+        <div class="termFoot">
+          <span id="termMode" class="chip"></span>
+          <span id="termHint" data-i18n="term.hint">Ctrl+V pastes. Type exit to close the session.</span>
+        </div>
+      </section>
+
+      <!-- tools -->
+      <section class="panel" id="panel-tools">
+        <header class="panelHead">
+          <div>
+            <h1 data-i18n="tools.title">What it can do</h1>
+            <p data-i18n="tools.sub">Every tool the mind can use. Switch any of them off and it stops existing for the model.</p>
+          </div>
+          <input id="toolFilter" class="filter" data-i18n-ph="tools.filter" placeholder="بحث…" />
+        </header>
+        <div id="toolList"></div>
+      </section>
+
+      <!-- models -->
+      <section class="panel" id="panel-models">
+        <header class="panelHead">
+          <div>
+            <h1 data-i18n="models.title">Models</h1>
+            <p data-i18n="models.sub">The app ships empty. Pick a mind, download it once, and it runs offline.</p>
+          </div>
+          <div class="headActions">
+            <span id="runtimeState" class="chip"></span>
+            <button class="ghost" id="btnRuntime" data-i18n="models.runtime">Model runtime</button>
+          </div>
+        </header>
+        <div id="modelList"></div>
+        <div id="modelProgress" class="progress hidden"><div class="bar"><span></span></div><small></small></div>
+      </section>
+
+      <!-- log -->
+      <section class="panel" id="panel-log">
+        <header class="panelHead">
+          <div>
+            <h1 data-i18n="log.title">Action log</h1>
+            <p data-i18n="log.sub">Every call, its arguments and its result. Nothing is hidden.</p>
+          </div>
+          <button class="ghost" id="btnClearLog" data-i18n="log.clear">Clear</button>
+        </header>
+        <div id="logList"></div>
+      </section>
+
+      <!-- settings -->
+      <section class="panel" id="panel-settings">
+        <header class="panelHead">
+          <div>
+            <h1 data-i18n="settings.title">Settings</h1>
+            <p data-i18n="settings.sub">His app, his rules.</p>
+          </div>
+          <button class="ghost" id="btnCheckUpdates" data-i18n="settings.checkUpdates">Check for updates</button>
+        </header>
+        <div class="settingsGrid">
+          <div class="card">
+            <h2 data-i18n="settings.lang">Language</h2>
+            <div class="row">
+              <button class="seg" data-lang="ar">العربية</button>
+              <button class="seg" data-lang="en">English</button>
+            </div>
+            <p class="hint" data-i18n="settings.langHint">The interface switches instantly. The mind answers in the language you write in.</p>
+          </div>
+
+          <div class="card">
+            <h2 data-i18n="settings.ask">Before it acts</h2>
+            <div class="row">
+              <button class="seg" data-ask="always" data-i18n="settings.askAlways">Always ask</button>
+              <button class="seg" data-ask="writes" data-i18n="settings.askWrites">Only when it changes something</button>
+            </div>
+            <p class="hint" data-i18n="settings.askHint">Reads included when set to always, exactly as you asked on the phone.</p>
+          </div>
+
+          <div class="card wide">
+            <h2 data-i18n="settings.rules">Your rules for the mind</h2>
+            <textarea id="rules" rows="4" data-i18n-ph="settings.rulesPh" placeholder="سطر لكل قاعدة…"></textarea>
+            <button class="ghost" id="btnSaveRules" data-i18n="settings.save">Save</button>
+          </div>
+
+          <div class="card">
+            <h2 data-i18n="settings.model">Model limits</h2>
+            <label class="field"><span data-i18n="settings.steps">Steps per request</span>
+              <input id="maxSteps" type="number" min="1" max="20" />
+            </label>
+            <label class="field"><span data-i18n="settings.temp">Creativity</span>
+              <input id="temperature" type="number" min="0" max="1.5" step="0.05" />
+            </label>
+            <label class="field"><span data-i18n="settings.threads">CPU threads (0 = auto)</span>
+              <input id="threads" type="number" min="0" max="64" />
+            </label>
+          </div>
+
+          <div class="card">
+            <h2 data-i18n="settings.cloud">Groq fallback</h2>
+            <p class="hint" data-i18n="settings.cloudHint">Optional. When the local mind is stuck, your own free Groq key lets a bigger model answer. Only your question leaves the machine, never your files or the tool results.</p>
+            <label class="field"><span data-i18n="settings.key">Groq key</span>
+              <input id="groqKey" type="password" autocomplete="off" placeholder="gsk_..." />
+            </label>
+            <label class="field"><span data-i18n="settings.cloudModel">Model id</span>
+              <input id="groqModel" type="text" />
+            </label>
+            <label class="check"><input id="cloudFallback" type="checkbox" /><span data-i18n="settings.cloudOn">Use it when the local model cannot answer</span></label>
+          </div>
+
+          <div class="card wide">
+            <h2 data-i18n="settings.updates">Updates</h2>
+            <label class="field"><span data-i18n="settings.feed">Feed repository</span>
+              <input id="updateRepo" type="text" />
+            </label>
+            <label class="field"><span data-i18n="settings.feedToken">Read token (only if the feed is private)</span>
+              <input id="updateToken" type="password" autocomplete="off" />
+            </label>
+            <div id="updateBox" class="hint"></div>
+          </div>
+
+          <div class="card wide">
+            <h2 data-i18n="settings.about">About</h2>
+            <p class="about">
+              <strong>SoulTerm X for Windows</strong><br />
+              <span data-i18n="settings.credit">AHMED ADEL · Soul Technologies</span><br />
+              <span id="aboutLine" class="hint"></span>
+            </p>
+            <p class="hint" data-i18n="settings.smartscreen">Windows may say "unknown publisher" the first time you run the app. That is because this build is not code-signed. Choose "More info" then "Run anyway" once, and it will not ask again.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="confirmModal" class="modal hidden">
+    <div class="modalCard">
+      <h2 data-i18n="confirm.title">Run this?</h2>
+      <div id="confirmBody"></div>
+      <div class="modalActions">
+        <button class="primary" id="confirmYes" data-i18n="confirm.yes">Run it</button>
+        <button class="ghost" id="confirmNo" data-i18n="confirm.no">No</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

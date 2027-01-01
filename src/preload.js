@@ -1,0 +1,68 @@
+'use strict';
+/** The only bridge between the window and the machine. Nothing else is exposed. */
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+async function call(channel, ...args) {
+  const r = await ipcRenderer.invoke(channel, ...args);
+  if (!r) return null;
+  if (!r.ok) throw new Error(r.error || 'unknown error');
+  return r.value;
+}
+
+contextBridge.exposeInMainWorld('soul', {
+  info: () => call('app:info'),
+  settings: {
+    get: () => call('settings:get'),
+    set: (patch) => call('settings:set', patch),
+  },
+  tools: {
+    list: () => call('tools:list'),
+    run: (name, args) => call('tools:run', name, args),
+  },
+  models: {
+    state: () => call('models:state'),
+    download: (id) => call('models:download', id),
+    remove: (id) => call('models:remove', id),
+    select: (id) => call('models:select', id),
+  },
+  llama: {
+    status: () => call('llama:status'),
+    start: (opts) => call('llama:start', opts),
+    stop: () => call('llama:stop'),
+    installRuntime: () => call('llama:installRuntime'),
+  },
+  agent: {
+    ask: (text) => call('agent:ask', text),
+    confirm: (approved) => call('agent:confirm', approved),
+    reset: () => call('agent:reset'),
+    escalate: (q) => call('agent:escalate', q),
+  },
+  term: {
+    start: (kind, cols, rows) => call('terminal:start', kind, cols, rows),
+    write: (d) => call('terminal:write', d),
+    resize: (c, r) => call('terminal:resize', c, r),
+    status: () => call('terminal:status'),
+  },
+  log: {
+    list: (n) => call('log:list', n),
+    clear: () => call('log:clear'),
+  },
+  updater: {
+    check: () => call('updater:check'),
+    download: (info) => call('updater:download', info),
+    apply: (zip, version) => call('updater:apply', zip, version),
+  },
+  app: {
+    openExternal: (u) => call('app:openExternal', u),
+    openPath: (p) => call('app:openPath', p),
+    chooseFolder: () => call('app:chooseFolder'),
+    quit: () => call('app:quit'),
+    restart: () => call('app:restart'),
+  },
+  onEvent: (cb) => {
+    const listener = (_e, payload) => cb(payload);
+    ipcRenderer.on('mind:event', listener);
+    return () => ipcRenderer.removeListener('mind:event', listener);
+  },
+});

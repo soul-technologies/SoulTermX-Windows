@@ -1,0 +1,61 @@
+name: build-windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Smoke test with screenshots
+        shell: pwsh
+        run: |
+          node tests/smoke-win.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Show what Windows reported
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path smoke/report.json) { Get-Content smoke/report.json }
+
+      - name: Package the portable build
+        run: node build/pack-win.js
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: smoke/*.png
+          if-no-files-found: warn
+
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-build
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF -replace 'refs/tags/',''
+          gh release create $tag (Get-ChildItem dist/*.zip).FullName --repo $env:GITHUB_REPOSITORY --title "SoulTerm X $tag" --notes-file RELEASE-NOTES.md
