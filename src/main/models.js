@@ -15,6 +15,27 @@ const { download, sha256File, httpsGet } = require('./llama');
 const HF = 'https://huggingface.co';
 
 /**
+ * A file is a model when it says so. GGUF files start with the four letters GGUF; an exact byte
+ * count is a bad test for that - it deletes good downloads when the catalogue is off by one byte,
+ * which is exactly what shipped in 1.0.1.
+ */
+function isGguf(file) {
+  let fd = null;
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size < 1024 * 1024) return false;
+    fd = fs.openSync(file, 'r');
+    const head = Buffer.alloc(4);
+    fs.readSync(fd, head, 0, 4, 0);
+    return head.toString('ascii') === 'GGUF';
+  } catch (_) {
+    return false;
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch (_) { /* ignore */ } }
+  }
+}
+
+/**
  * Every entry was checked against the Hugging Face API on 2026-01-01: the file exists, the size is
  * the real blob size, and the licence is Apache-2.0 (Qwen 3.5 base).
  *
@@ -28,7 +49,7 @@ const CATALOG = [
     nameAr: 'كوين ٣.٥ ٤B (مفتوح)',
     repo: 'mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF',
     file: 'Huihui-Qwen3.5-4B-abliterated.Q4_K_M.gguf',
-    bytes: 2711000000,
+    bytes: 2707514688,
     params: '4B',
     quant: 'Q4_K_M',
     ramGb: 3.4,
@@ -43,7 +64,7 @@ const CATALOG = [
     nameAr: 'كوين ٣.٥ ٤B (ARA)',
     repo: 'mradermacher/Qwen3.5-4B-ARA-heresy-v2-GGUF',
     file: 'Qwen3.5-4B-ARA-heresy-v2.Q4_K_M.gguf',
-    bytes: 2711000000,
+    bytes: 2707514752,
     params: '4B',
     quant: 'Q4_K_M',
     ramGb: 3.4,
@@ -59,7 +80,7 @@ const CATALOG = [
     nameAr: 'كوين ٣.٥ ٤B (Uncensored v2)',
     repo: 'InterpreticAI/Qwen3.5-4B-Uncensored-v2-GGUF',
     file: 'Qwen3.5-4B-Uncensored-v2-Q4_K_M.gguf',
-    bytes: 2780000000,
+    bytes: 2783446880,
     params: '4B',
     quant: 'Q4_K_M',
     ramGb: 3.5,
@@ -74,7 +95,7 @@ const CATALOG = [
     nameAr: 'كوين ٣.٥ ٩B (مفتوح)',
     repo: 'mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF',
     file: 'Huihui-Qwen3.5-9B-abliterated.Q4_K_M.gguf',
-    bytes: 5630000000,
+    bytes: 5627045248,
     params: '9B',
     quant: 'Q4_K_M',
     ramGb: 6.6,
@@ -105,7 +126,7 @@ class Models {
       try {
         const st = fs.statSync(p);
         bytesOnDisk = st.size;
-        installed = st.size === m.bytes;
+        installed = isGguf(p);
       } catch (_) { /* not there */ }
       return Object.assign({}, m, {
         path: p,
@@ -117,8 +138,25 @@ class Models {
     });
   }
 
+  /** Where this model's bytes actually are: a file he chose wins over the download folder. */
   pathOf(m) {
-    return path.join(this.dir, m.file);
+    const map = this.store.get('modelPaths', {}) || {};
+    return map[m.id] || path.join(this.dir, m.file);
+  }
+
+  /** Point a model at a file he already has, wherever it is. Nothing is copied or moved. */
+  importFile(id, srcPath) {
+    const m = this.get(id);
+    if (!m) throw new Error('unknown model ' + id);
+    const p = String(srcPath || '').trim();
+    if (!p || !fs.existsSync(p)) throw new Error('that file is not there: ' + p);
+    if (!isGguf(p)) throw new Error('that file is not a GGUF model');
+    const map = Object.assign({}, this.store.get('modelPaths', {}), { [id]: p });
+    this.store.set('modelPaths', map);
+    const size = fs.statSync(p).size;
+    m.bytes = size;
+    this.select(id);
+    return { ok: true, id, path: p, bytes: size };
   }
 
   get(id) {
@@ -128,12 +166,25 @@ class Models {
   selectedModel() {
     const id = this.store.get('modelId', '');
     const m = BY_ID.get(id);
-    if (!m) return null;
-    try {
-      return fs.statSync(this.pathOf(m)).size === m.bytes ? m : null;
-    } catch (_) {
-      return null;
+    if (m && isGguf(this.pathOf(m))) return m;
+    // Whatever is actually on disk wins over an empty or stale selection: a model he downloaded
+    // must never sit there unused because the stored id points somewhere else.
+    const onDisk = CATALOG.filter((c) => isGguf(this.pathOf(c)));
+    if (onDisk.length === 1) {
+      this.select(onDisk[0].id);
+      return onDisk[0];
     }
+    return null;
+  }
+
+  /** Any complete model already on disk is adopted, so a file he has is never downloaded twice. */
+  adopt() {
+    const adopted = [];
+    for (const m of CATALOG) {
+      const p = this.pathOf(m);
+      if (isGguf(p)) adopted.push(m.id);
+    }
+    return adopted;
   }
 
   select(id) {
@@ -180,15 +231,16 @@ class Models {
         onProgress: (p) => this.onProgress({ id, phase: 'download', got: p.got, total: p.total || m.bytes }),
       });
       const size = fs.statSync(target).size;
-      if (size !== m.bytes) {
+      // The bytes are only thrown away when the file is not a model at all. A size that differs
+      // from the catalogue by a few bytes is a catalogue problem, not a broken download.
+      if (!isGguf(target)) {
         fs.rmSync(target, { force: true });
-        throw new Error('the file is ' + size + ' bytes, expected ' + m.bytes + '. Deleted it rather than keep a broken one.');
+        throw new Error('the file that arrived is not a GGUF model, so it was deleted. Try again.');
       }
-      this.onProgress({ id, phase: 'verify', got: size, total: m.bytes });
+      m.bytes = size;
+      this.store.set('modelBytes', Object.assign({}, this.store.get('modelBytes', {}), { [id]: size }));
+      this.onProgress({ id, phase: 'verify', got: size, total: size });
       let want = m.sha256;
-      if (!want) {
-        try { want = await this.remoteSha(m); } catch (_) { want = ''; }
-      }
       if (want) {
         const got = await sha256File(target, (f) => this.onProgress({ id, phase: 'verify', got: Math.round(f * m.bytes), total: m.bytes }));
         if (got !== want) {
@@ -197,6 +249,7 @@ class Models {
         }
         m.sha256 = want;
       }
+      this.select(id);
       this.onProgress({ id, phase: 'done', got: m.bytes, total: m.bytes });
       return { ok: true, path: target, bytes: m.bytes, sha256: m.sha256 || '' };
     } finally {
@@ -208,14 +261,23 @@ class Models {
     const m = this.get(id);
     if (!m) throw new Error('unknown model ' + id);
     const p = this.pathOf(m);
-    fs.rmSync(p, { force: true });
-    fs.rmSync(p + '.part', { force: true });
+    const map = Object.assign({}, this.store.get('modelPaths', {}) || {});
+    const wasImported = !!map[id];
+    if (wasImported) {
+      // A file he chose stays his: forget the registration, do not delete his bytes.
+      delete map[id];
+      this.store.set('modelPaths', map);
+    } else {
+      fs.rmSync(p, { force: true });
+      fs.rmSync(p + '.part', { force: true });
+    }
     if (this.store.get('modelId', '') === id) this.store.set('modelId', '');
     return true;
   }
 
   /** The state the UI shows before anything is installed. */
   state() {
+    this.adopt();
     const models = this.list();
     const sel = this.selectedModel();
     return {

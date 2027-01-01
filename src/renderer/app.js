@@ -471,7 +471,12 @@ function renderModels() {
             await window.soul.models.download(m.id);
             await refreshModels();
             toast(tr('toast.saved'));
-          } catch (e) { toast(String(e.message || e)); }
+          } catch (e) {
+            $('#modelProgress').classList.add('hidden');
+            await refreshModels();
+            showModelError(tr('models.failed') + ': ' + String(e.message || e));
+            toast(String(e.message || e), 6000);
+          }
         },
       }));
     } else {
@@ -483,6 +488,21 @@ function renderModels() {
         class: 'ghost', text: tr('models.remove'), onclick: async () => { await window.soul.models.remove(m.id); await refreshModels(); },
       }));
     }
+    actions.appendChild(el('button', {
+      class: 'ghost',
+      text: tr('models.pick'),
+      onclick: async () => {
+        try {
+          const r = await window.soul.models.import(m.id);
+          if (r && r.canceled) return;
+          showModelError('');
+          await refreshModels();
+          toast(tr('models.picked'));
+        } catch (e) {
+          showModelError(tr('models.failed') + ': ' + String(e.message || e));
+        }
+      },
+    }));
     host.appendChild(el('div', { class: 'modelCard' + (m.selected ? ' sel' : '') }, [
       el('div', {}, [
         el('h3', { text: title + ' · ' + m.quant }),
@@ -529,6 +549,14 @@ function onModelProgress(p) {
   if (p.phase === 'done') {
     progressTimer = setTimeout(() => { box.classList.add('hidden'); refreshModels(); }, 900);
   }
+}
+
+function showModelError(text) {
+  const box = $('#modelError');
+  if (!box) return;
+  if (!text) { box.classList.add('hidden'); box.textContent = ''; return; }
+  box.textContent = text;
+  box.classList.remove('hidden');
 }
 
 function updateMindState() {

@@ -200,8 +200,28 @@ handle('tools:run', async (name, args) => {
 });
 
 handle('models:state', async () => models.state());
-handle('models:download', async (id) => models.download(id));
+handle('models:download', async (id) => {
+  try {
+    return await models.download(id);
+  } catch (e) {
+    const ar = store.get('lang', 'ar') === 'ar';
+    const msg = String(e && e.message ? e.message : e);
+    if (/not a GGUF|not a model/i.test(msg) && ar) throw new Error('الملف اللي نزل مش موديل GGUF، فاتمسح. جرّب تاني.');
+    if (/not enough space/i.test(msg) && ar) throw new Error(msg.replace('not enough space: this model needs', 'مفيش مساحة كفاية: الموديل محتاج').replace('GB free, and there are', 'جيجا فاضية، والموجود').replace('GB', 'جيجا'));
+    throw new Error(msg);
+  }
+});
 handle('models:remove', async (id) => models.remove(id));
+handle('models:import', async (id) => {
+  const r = await dialog.showOpenDialog(win, {
+    title: store.get('lang', 'ar') === 'ar' ? 'اختار ملف موديل GGUF' : 'Choose a GGUF model file',
+    properties: ['openFile'],
+    filters: [{ name: 'GGUF', extensions: ['gguf'] }],
+  });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  return models.importFile(id, r.filePaths[0]);
+});
+
 handle('models:select', async (id) => {
   models.select(id);
   return models.state();
@@ -210,7 +230,11 @@ handle('models:select', async (id) => {
 handle('llama:status', async () => llama.status());
 handle('llama:start', async (opts) => {
   const m = models.selectedModel();
-  if (!m) throw new Error('no model is installed yet');
+  if (!m) {
+    throw new Error(store.get('lang', 'ar') === 'ar'
+      ? 'مفيش موديل متثبت لسه. افتح الموديلات ونزّل واحد الأول.'
+      : 'no model is installed yet. Open Models and install one first.');
+  }
   if (!llama.installed()) await llama.installRuntime();
   await llama.start(models.pathOf(m), {
     ctx: (opts && opts.ctx) || store.get('ctx', 4096),

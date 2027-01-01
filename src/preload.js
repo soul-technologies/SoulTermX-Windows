@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('soul', {
     download: (id) => call('models:download', id),
     remove: (id) => call('models:remove', id),
     select: (id) => call('models:select', id),
+    import: (id) => call('models:import', id),
   },
   llama: {
     status: () => call('llama:status'),
