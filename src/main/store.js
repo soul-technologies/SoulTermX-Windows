@@ -9,7 +9,7 @@ const DEFAULTS = {
   askLevel: 'always',         // always | writes
   rules: [],                  // his own extra rules for the mind
   enabledTools: null,         // null = every tool on
-  modelId: '',
+  modelId: 'qwen35-4b-ara-heresy',
   groqKey: '',
   groqModel: 'llama-3.3-70b-versatile',
   cloudFallback: true,
