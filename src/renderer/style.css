@@ -147,7 +147,7 @@ button.link { background: none; border: 0; color: var(--mint); text-decoration: 
 .chip.warn { color: var(--amber); border-color: #5a4a1d; }
 
 /* lists */
-#toolList, #modelList, #logList { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-inline-end: 4px; }
+#toolList, #modelList, #logList, #programList { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding-inline-end: 4px; }
 .toolCard, .modelCard, .logRow {
   background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
 }

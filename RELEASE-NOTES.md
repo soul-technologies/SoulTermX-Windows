@@ -1,5 +1,23 @@
 # SoulTerm X for Windows - release notes
 
+## 1.0.5
+
+### بالعربي
+
+**صفحة البرامج بقت بتعمل سكرول.** كانت القايمة مش داخلة في قاعدة السكرول اللي بستخدمها تبويب الأدوات والموديلات والسجل، فكانت بتكبر بره الشاشة. اتصلحت، وكل قايمة طويلة اتشيك عليها بنفس الطريقة.
+
+**حالة WSL بقت بتظهر بالكلام.** زرار "شوف الحالة" بيقول: WSL مفعّل ولا لأ، محتاج إعادة تشغيل ولا لأ، إصدار WSL، التوزيعات المتسطبة وإصداراتها، وديبيان موجودة وجاهزة ولا لأ - أو سبب فشل الأمر بالعربي.
+
+**أدوات الاختبار اللي winget مش بيجيبه.** بقت بتتثبت جوه ديبيان من التطبيق: sqlmap، John the Ripper، hashcat، Metasploit Framework، وGhidra. كل واحدة بحجمها ووقتها قبل ما تدوس، وكارت الموافقة بيوريك الأمر بالحرف. التثبيت بيوري كل خطوة، وفيه زر وقّف، ولو وقفت الحالة بتقول بصراحة إن التثبيت مكملش. ملاحظة Ghidra: شاشته محتاجة X server، وويندوز ١٠ مفيهوش واحد جاهز - التحليل من غير واجهة بيشتغل عادي.
+
+### English
+
+**The Programs page scrolls.** Its list was never added to the scrolling rule that Tools, Models and the Action log use, so it grew past the window. Fixed, and every long list was checked the same way.
+
+**The WSL state speaks.** "Check the state" now says whether WSL is enabled, whether a restart is still needed, the WSL version, the installed distributions with their versions, and whether Debian is there and ready - or the reason the command failed, in Arabic.
+
+**The testing tools winget does not carry** now install inside Debian from the app: sqlmap, John the Ripper, hashcat, Metasploit Framework and Ghidra. Each row shows its size and rough time before he taps, the approval card shows the exact command, every step is visible, and a Stop button ends it - after which the state says plainly that the install did not finish. Ghidra note: its window needs an X server and Windows 10 has none built in; headless analysis works without one.
+
 ## 1.0.4
 
 ### بالعربي

@@ -10,6 +10,7 @@ const S = {
   term: null,
   termStarted: false,
   busy: false,
+  debianBusy: null,
   lastUserText: '',
   status: null,
   statusLabel: '',
@@ -379,6 +380,12 @@ window.soul.onEvent((ev) => {
   if (ev.type === 'terminal') writeTerm(ev.data);
   if (ev.type === 'terminalExit') { toast(tr('term.ended') + ' (' + (ev.info && ev.info.code) + ')'); S.termStarted = false; }
   if (ev.type === 'updateProgress') onUpdateProgress(ev.progress);
+  if (ev.type === 'debianProgress') {
+    const p = ev.progress || {};
+    if (p.phase === 'step') toast(tr('wsl.step') + ' ' + p.step + '/' + p.steps, 4000);
+    if (p.phase === 'cancelled') toast(tr('wsl.installCancelled'), 6000);
+    return;
+  }
   if (ev.type === 'installProgress') {
     const p = ev.progress || {};
     if (p.phase === 'install-output' && p.line) return;
@@ -557,7 +564,9 @@ async function renderPrograms(opts) {
       const tags = el('div', { class: 'toolMeta' }, [
         el('span', { class: 'tag' + (r.installed ? '' : ' writes'), text: r.installed ? tr('programs.installed') : tr('programs.notInstalled') }),
         el('span', { class: 'tag', text: r.admin === 'yes' ? tr('programs.adminYes') : (r.admin === 'no' ? tr('programs.adminNo') : tr('programs.adminMaybe')) }),
-        el('span', { class: 'tag', text: r.sizeMb ? '~' + r.sizeMb + ' ' + tr('unit.mb') : tr('programs.sizeUnknown') }),
+        el('span', { class: 'tag', text: r.sizeMb ? '~' + (r.sizeMb >= 1024 ? (r.sizeMb / 1024).toFixed(1) + ' ' + tr('unit.gb') : r.sizeMb + ' ' + tr('unit.mb')) : tr('programs.sizeUnknown') }),
+        r.minutes ? el('span', { class: 'tag', text: tr('programs.minutes') + ' ~' + r.minutes }) : el('span', {}),
+        r.needsX ? el('span', { class: 'tag writes', text: tr('programs.needsX') }) : el('span', {}),
         el('span', { class: 'tag', text: r.wingetId || tr('programs.custom') }),
       ]);
       const actions = el('div', { class: 'modelActions' });
@@ -569,6 +578,15 @@ async function renderPrograms(opts) {
             catch (e) { toast(String(e.message || e)); }
           },
         }));
+      }
+      if (!r.installed && r.debian && r.canInstall) {
+        actions.appendChild(el('button', {
+          class: 'primary', text: tr('programs.install'),
+          onclick: () => installDebian(r),
+        }));
+      }
+      if (!r.installed && r.debian && !r.canInstall) {
+        actions.appendChild(el('span', { class: 'hint', text: tr('programs.needsDebian') }));
       }
       if (!r.installed && r.wingetId && r.canInstall) {
         actions.appendChild(el('button', {
@@ -610,21 +628,64 @@ async function installProgram(row) {
   }
 }
 
+/** The WSL state in plain words: what is on, what is missing, and why if a command failed. */
+function wslLines(st) {
+  const lines = [];
+  if (!st) { lines.push(tr('wsl.stateUnknown')); return lines; }
+  if (st.build) lines.push(tr('wsl.build') + ': ' + st.build);
+  lines.push((st.enabled ? tr('wsl.enabled') : tr('wsl.disabled')));
+  if (st.defaultVersion) lines.push(tr('wsl.version') + ': ' + st.defaultVersion);
+  if (st.distros && st.distros.length) {
+    lines.push(tr('wsl.distros') + ': ' + st.distros.map((d) => d.name + (d.state ? ' (' + d.state + (d.version ? ', v' + d.version : '') + ')' : '')).join(' · '));
+  } else {
+    lines.push(tr('wsl.noDistros'));
+  }
+  lines.push(st.debian ? tr('wsl.debianReady') : tr('wsl.debianMissing'));
+  if (st.setupPending) lines.push(tr('wsl.restartStillPending'));
+  if (st.debianIncomplete && st.debianIncomplete.length) {
+    lines.push(tr('wsl.incomplete') + ': ' + st.debianIncomplete.join(', '));
+  }
+  if (st.error) {
+    if (st.error === 'wsl-not-enabled') lines.push(tr('wsl.errNotEnabled'));
+    else if (st.error === 'wsl-status-failed') lines.push(tr('wsl.errStatus'));
+    else if (st.error === 'wsl-list-failed') lines.push(tr('wsl.errList'));
+  }
+  return lines;
+}
+
+async function installDebian(row) {
+  if (S.debianBusy) { toast(tr('programs.busy')); return; }
+  S.debianBusy = row.id;
+  const btn = $('#btnDebianStop');
+  if (btn) btn.classList.remove('hidden');
+  toast(tr('programs.installing') + ' ' + (S.lang === 'ar' ? row.nameAr : row.name) + ' · ~' + row.minutes + tr('programs.minuteUnit'), 6000);
+  try {
+    const r = await window.soul.debian.install(row.id);
+    if (r && r.ok) toast(tr('programs.installedOk') + ' ' + (S.lang === 'ar' ? row.nameAr : row.name), 6000);
+    else toast(tr('programs.installedFail') + ': ' + (r ? String(r.text || '').slice(-200) : ''), 9000);
+  } catch (e) {
+    toast(tr('programs.installedFail') + ': ' + String(e.message || e), 9000);
+  } finally {
+    S.debianBusy = null;
+    if (btn) btn.classList.add('hidden');
+    refreshWsl();
+    renderPrograms({ refresh: true });
+  }
+}
+
 async function refreshWsl() {
   const card = $('#wslCard');
   const text = $('#wslText');
   if (!card || !text) return;
   let st = null;
   try { st = await window.soul.wsl.state(); } catch (e) { st = null; }
-  if (!st || st.reason === 'not-windows') { card.classList.add('hidden'); return; }
+  if (!st || st.windows === false || st.error === 'not-windows') { card.classList.add('hidden'); return; }
   card.classList.remove('hidden');
-  if (st.debian) {
-    text.textContent = tr('wsl.ready');
-    $('#btnWslSetup').classList.add('hidden');
-  } else {
-    text.textContent = tr('wsl.missing') + (st.build ? ' · build ' + st.build : '');
-    $('#btnWslSetup').classList.remove('hidden');
-  }
+  text.textContent = wslLines(st).join('\n');
+  if (st.debian) $('#btnWslSetup').classList.add('hidden');
+  else $('#btnWslSetup').classList.remove('hidden');
+  if (st.needsRestart || st.setupPending) $('#btnWslRestart').classList.remove('hidden');
+  window.__wslState = st;
 }
 
 $('#btnWslSetup').addEventListener('click', async () => {
@@ -641,6 +702,13 @@ $('#btnWslSetup').addEventListener('click', async () => {
   refreshWsl();
 });
 $('#btnWslCheck').addEventListener('click', () => refreshWsl());
+$('#btnDebianStop').addEventListener('click', async () => {
+  try {
+    await window.soul.debian.cancel();
+    toast(tr('wsl.installCancelled'), 6000);
+    setTimeout(() => refreshWsl(), 1500);
+  } catch (e) { toast(String(e.message || e), 6000); }
+});
 $('#btnWslRestart').addEventListener('click', async () => {
   if (!window.confirm(tr('wsl.restartConfirm'))) return;
   try {

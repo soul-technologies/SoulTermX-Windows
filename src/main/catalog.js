@@ -102,6 +102,112 @@ const CATALOG = [
   { id: 'x64dbg.x64dbg', group: 'security', name: 'x64dbg', nameAr: 'إكس ٦٤ دي باج', whatEn: 'Debugger for Windows binaries.', whatAr: 'ديباجر لملفات ويندوز.', exe: 'x64dbg.exe' },
 ];
 
+
+/**
+ * The pentest tools winget does not carry. They live inside Debian, installed as root with apt and
+ * the vendors' own repositories, and every one of them is shown with its real size and time first.
+ */
+const DEBIAN_TOOLS = [
+  {
+    id: 'debian:sqlmap',
+    tool: 'sqlmap',
+    check: 'sqlmap',
+    name: 'sqlmap',
+    nameAr: 'سيكول ماب',
+    whatEn: 'SQL injection testing.',
+    whatAr: 'اختبار حقن SQL.',
+    sizeMb: 6,
+    minutes: 1,
+    needsX: false,
+    steps: [
+      'apt-get update -y',
+      'DEBIAN_FRONTEND=noninteractive apt-get install -y sqlmap',
+    ],
+  },
+  {
+    id: 'debian:john',
+    tool: 'john',
+    check: 'john',
+    name: 'John the Ripper',
+    nameAr: 'جون ذا ريبر',
+    whatEn: 'Password hash recovery (jumbo build).',
+    whatAr: 'استرجاع كلمات السر من الهاش (نسخة jumbo).',
+    sizeMb: 12,
+    minutes: 1,
+    needsX: false,
+    steps: [
+      'apt-get update -y',
+      'DEBIAN_FRONTEND=noninteractive apt-get install -y john',
+    ],
+  },
+  {
+    id: 'debian:hashcat',
+    tool: 'hashcat',
+    check: 'hashcat',
+    name: 'hashcat',
+    nameAr: 'هاش كات',
+    whatEn: 'Hash cracking on the CPU. The GPU is not passed into WSL, so it is slow.',
+    whatAr: 'كسر الهاش على المعالج. كارت الشاشة مش متاح جوه WSL، فالسرعة أقل.',
+    sizeMb: 15,
+    minutes: 1,
+    needsX: false,
+    steps: [
+      'apt-get update -y',
+      'DEBIAN_FRONTEND=noninteractive apt-get install -y hashcat',
+    ],
+  },
+  {
+    id: 'debian:metasploit',
+    tool: 'msfconsole',
+    check: 'msfconsole',
+    name: 'Metasploit Framework',
+    nameAr: 'ميتاسبلويت',
+    whatEn: 'Exploitation framework, from Rapid7 own repository. About 1.5 GB with its Ruby and database.',
+    whatAr: 'إطار اختبار الثغرات، من ريبو Rapid7 نفسه. حوالي ١.٥ جيجا مع روبي وقاعدة البيانات.',
+    sizeMb: 1500,
+    minutes: 20,
+    needsX: false,
+    steps: [
+      'apt-get update -y',
+      'DEBIAN_FRONTEND=noninteractive apt-get install -y curl gnupg',
+      'curl -fsSL https://apt.metasploit.com/metasploit-framework.gpg.key | gpg --dearmor -o /usr/share/keyrings/metasploit.gpg',
+      "echo 'deb [signed-by=/usr/share/keyrings/metasploit.gpg] https://apt.metasploit.com/ lucid main' > /etc/apt/sources.list.d/metasploit.list",
+      'apt-get update -y',
+      'DEBIAN_FRONTEND=noninteractive apt-get install -y metasploit-framework',
+    ],
+  },
+  {
+    id: 'debian:ghidra',
+    tool: 'ghidra',
+    check: 'ghidraRun',
+    name: 'Ghidra',
+    nameAr: 'جيدرا',
+    whatEn: 'Reverse engineering suite. Its window needs an X server, and Windows 10 has none built in - headless analysis works without one.',
+    whatAr: 'أدوات هندسة عكسية. شاشته محتاجة X server، وويندوز ١٠ مفيهوش واحد جاهز - التحليل من غير واجهة بيشتغل عادي.',
+    sizeMb: 1400,
+    minutes: 20,
+    needsX: true,
+    steps: [
+      'apt-get update -y',
+      'DEBIAN_FRONTEND=noninteractive apt-get install -y openjdk-17-jdk-headless unzip curl',
+      "curl -sS https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest | grep -o 'https://[^\"]*_PUBLIC_[0-9]*\.zip' | head -1 > /tmp/ghidra.url",
+      'test -s /tmp/ghidra.url && curl -fL -o /tmp/ghidra.zip "$(cat /tmp/ghidra.url)"',
+      'mkdir -p /opt && unzip -q -o /tmp/ghidra.zip -d /opt && rm -f /tmp/ghidra.zip',
+      'ln -sf /opt/ghidra_*/ghidraRun /usr/local/bin/ghidraRun',
+    ],
+  },
+];
+
+function debianFind(id) {
+  return DEBIAN_TOOLS.find((t) => t.id.toLowerCase() === String(id || '').toLowerCase()) || null;
+}
+
+function debianCommand(id) {
+  const t = debianFind(id);
+  if (!t) return '';
+  return t.steps.join(' && ');
+}
+
 function byGroup() {
   const out = {};
   for (const entry of CATALOG) {
@@ -114,4 +220,4 @@ function find(id) {
   return CATALOG.find((e) => e.id.toLowerCase() === String(id || '').toLowerCase()) || null;
 }
 
-module.exports = { CATALOG, GROUPS, byGroup, find };
+module.exports = { CATALOG, GROUPS, DEBIAN_TOOLS, byGroup, find, debianFind, debianCommand };

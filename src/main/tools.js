@@ -22,6 +22,8 @@ function setLauncher(fn) { launcher = fn; }
 /** Set by the main process: installing and the WSL setup need the programs registry and Windows. */
 let installer = null;
 let wslSetup = null;
+let debianInstaller = null;
+function setDebianInstaller(fn) { debianInstaller = fn; }
 function setInstaller(fn) { installer = fn; }
 function setWslSetup(fn) { wslSetup = fn; }
 const MAX_OUT = 4000;
@@ -250,6 +252,25 @@ const TOOLS = [
       const head = r.ok ? 'installed ' : 'the install did not finish: ';
       const tail = String(r.text || '').slice(-1200);
       return { ok: !!r.ok, text: head + r.name + ' (winget exit ' + r.code + ', ' + Math.round(r.ms / 1000) + 's) ' + tail, data: r };
+    },
+  },
+  {
+    name: 'debian_install',
+    category: 'SYSTEM',
+    titleEn: 'Install a tool inside Debian',
+    titleAr: 'ثبّت أداة جوه ديبيان',
+    desc: 'Install a pentest or security tool inside the Debian distribution with apt, as root inside that distro. Only the tools in the app list are accepted. Metasploit and Ghidra are large downloads that take many minutes; Ghidra window needs an X server on Windows 10.',
+    params: [
+      { name: 'id', type: 'string', desc: 'debian:sqlmap, debian:john, debian:hashcat, debian:metasploit or debian:ghidra', required: true },
+    ],
+    writes: true,
+    danger: 'changes',
+    example: { id: 'debian:sqlmap' },
+    preview: (a) => require('./catalog').debianCommand(a && a.id),
+    run: async (a) => {
+      if (!debianInstaller) return { ok: false, text: 'installing inside Debian is not available in this session' };
+      const r = await debianInstaller(String(a.id || ''));
+      return { ok: !!r.ok, text: (r.ok ? 'installed ' : 'the install did not finish: ') + (r.name || a.id) + '\n' + String(r.text || '').slice(-1200), data: r };
     },
   },
   {
@@ -750,5 +771,5 @@ async function execute(name, args, enabledFn) {
 
 module.exports = {
   TOOLS, CATEGORIES, spec, catalogue, schemas, execute, enabledTools, classify, verdictFor,
-  runShell, runWsl, wslAvailable, fmtBytes, setLauncher, setInstaller, setWslSetup, IS_WIN,
+  runShell, runWsl, wslAvailable, fmtBytes, setLauncher, setInstaller, setWslSetup, setDebianInstaller, IS_WIN,
 };

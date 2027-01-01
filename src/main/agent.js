@@ -548,12 +548,14 @@ class Agent {
           s.askLevel === 'always'
         );
         if (mustAsk) {
+          let preview = '';
+          try { preview = spec && typeof spec.preview === 'function' ? String(spec.preview(args) || '') : ''; } catch (_) { preview = ''; }
           const approved = await withTimeout(this.confirm({
             tool: name,
             title: spec ? (ar ? spec.titleAr : spec.titleEn) : name,
             args,
             verdict,
-            command: args.command || args.path || args.target || args.url || '',
+            command: preview || args.command || args.path || args.target || args.url || '',
             via: r.via,
           }), 10 * 60 * 1000, false);
           if (this.cancelled) break;

@@ -10,6 +10,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog, nativeTheme } = require('ele
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { spawn } = require('child_process');
 
 const { Store } = require('./store');
 const tools = require('./tools');
@@ -19,6 +20,7 @@ const { Agent } = require('./agent');
 const { Terminal } = require('./terminal');
 const { Updater } = require('./updater');
 const { Programs } = require('./programs');
+const { DEBIAN_TOOLS, debianFind } = require('./catalog');
 const { Conversations } = require('./conversations');
 
 const VERSION = require('../../package.json').version;
@@ -34,6 +36,8 @@ let terminal = null;
 let updater = null;
 let programs = null;
 let convs = null;
+let debianChild = null;
+let debianRunning = null;
 let pendingConfirm = null;
 const actionLog = [];
 
@@ -80,6 +84,7 @@ function boot() {
   tools.setLauncher((target) => programs.launch(target));
   tools.setInstaller((id) => programs.install(id));
   tools.setWslSetup(() => wslSetupRun());
+  tools.setDebianInstaller((id) => debianInstall(id));
   terminal = new Terminal({
     onData: (d) => send({ type: 'terminal', data: d }),
     onExit: (e) => send({ type: 'terminalExit', info: e }),
@@ -149,21 +154,45 @@ app.on('window-all-closed', () => {
 /* ---------------------------------------------------------------- WSL */
 
 async function wslState() {
-  if (process.platform !== 'win32') return { available: false, distros: [], debian: false, build: 0, reason: 'not-windows' };
-  const b = await tools.runShell('[System.Environment]::OSVersion.Version.Build', { shell: 'powershell', timeout: 20000 });
-  const build = parseInt(String(b.out).replace(/\D+/g, ''), 10) || 0;
-  const r = await tools.runShell('wsl.exe -l -v', { shell: 'powershell', timeout: 20000 });
-  const lines = String(r.out).replace(/\0/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const distros = lines.slice(1).map((l) => l.split(/\s+/)[0]).filter((d) => d && !/^(name|state|version)$/i.test(d));
-  const listed = lines.join(' ');
-  return {
-    available: r.code === 0,
-    distros,
-    debian: distros.some((d) => /debian/i.test(d)) || /debian/i.test(listed),
-    build,
-    needsInstall: build > 0 && build < 19041,
-    raw: String(r.out).slice(0, 400),
+  const base = {
+    windows: process.platform === 'win32',
+    build: 0,
+    enabled: false,
+    needsRestart: false,
+    defaultVersion: 0,
+    distros: [],
+    debian: false,
+    error: '',
+    raw: '',
+    setupPending: !!store.get('wslRestartPending', false),
+    debianIncomplete: store.get('debianIncomplete', []),
   };
+  if (!base.windows) { base.error = 'not-windows'; return base; }
+  const b = await tools.runShell('[System.Environment]::OSVersion.Version.Build', { shell: 'powershell', timeout: 20000 });
+  base.build = parseInt(String(b.out).replace(/\D+/g, ''), 10) || 0;
+  const status = await tools.runShell('wsl.exe --status', { shell: 'powershell', timeout: 25000 });
+  const sOut = String(status.out || '').replace(/\0/g, '');
+  base.raw = sOut.slice(0, 600);
+  if (status.code === 0) {
+    base.enabled = true;
+    const v = /Default Version:\s*(\d+)/i.exec(sOut);
+    if (v) base.defaultVersion = parseInt(v[1], 10) || 0;
+  } else if (/not installed|optional component|WSL_E_|is not installed/i.test(sOut)) {
+    base.enabled = false;
+    base.error = 'wsl-not-enabled';
+  } else {
+    base.error = 'wsl-status-failed';
+  }
+  const list = await tools.runShell('wsl.exe -l -v', { shell: 'powershell', timeout: 25000 });
+  const lines = String(list.out || '').replace(/\0/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const rows = lines.slice(1).filter((l) => !/^(name\s+state\s+version)$/i.test(l));
+  base.distros = rows.map((l) => {
+    const parts = l.split(/\s+/);
+    return { name: (parts[0] || '').replace(/^\*/, ''), state: parts[1] || '', version: parts[2] || '' };
+  }).filter((d) => d.name);
+  base.debian = base.distros.some((d) => /debian/i.test(d.name));
+  if (!base.enabled && list.code !== 0 && !base.error) base.error = 'wsl-list-failed';
+  return base;
 }
 
 /**
@@ -200,6 +229,94 @@ async function wslSetupRun() {
     state,
     text: 'WSL and Debian are set up. Windows needs one restart before Debian can start: restart Windows yourself, then open this app again and the Debian state will be here.',
   };
+}
+
+/* ---------------------------------------------------------------- Debian-side tools */
+
+function wslRoot(command, timeoutMs) {
+  return new Promise((resolve) => {
+    const child = spawn('wsl.exe', ['-d', 'Debian', '-u', 'root', '-e', 'bash', '-lc', command], { windowsHide: true });
+    debianChild = child;
+    let out = '';
+    let done = false;
+    const finish = (code, extra) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      debianChild = null;
+      resolve({ code, out: out + (extra || '') });
+    };
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch (_) { /* gone */ }
+      finish(124, '\n[stopped after ' + Math.round(timeoutMs / 60000) + ' minutes]');
+    }, timeoutMs);
+    const keep = (d) => {
+      const text = d.toString().replace(/\0/g, '');
+      out += text;
+      if (out.length > 30000) out = out.slice(-30000);
+      send({ type: 'debianProgress', progress: { phase: 'output', line: text.slice(-400) } });
+    };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    child.on('error', (e) => finish(127, String(e.message)));
+    child.on('close', (code) => finish(code == null ? 0 : code));
+  });
+}
+
+async function debianInstalled(id) {
+  const t = debianFind(id);
+  if (!t) return false;
+  const r = await tools.runShell('wsl.exe -d Debian -u root -e bash -lc "command -v ' + t.check + '"', { shell: 'powershell', timeout: 25000 });
+  return r.code === 0 && String(r.out).trim().length > 0;
+}
+
+async function debianInstall(id) {
+  const t = debianFind(id);
+  if (!t) throw new Error('that tool is not in the Debian list');
+  if (debianRunning) throw new Error('another Debian install is running: ' + debianRunning);
+  const st = await wslState();
+  if (!st.debian) throw new Error('Debian is not installed yet, so there is nowhere to install this');
+  debianRunning = id;
+  const started = Date.now();
+  send({ type: 'debianProgress', progress: { phase: 'start', id, name: t.name } });
+  let out = '';
+  let ok = true;
+  for (let i = 0; i < t.steps.length; i += 1) {
+    send({ type: 'debianProgress', progress: { phase: 'step', id, step: i + 1, steps: t.steps.length, command: t.steps[i] } });
+    const r = await wslRoot(t.steps[i], 30 * 60 * 1000);
+    out += '\n$ ' + t.steps[i] + '\n' + r.out;
+    if (r.code !== 0) { ok = false; break; }
+  }
+  debianRunning = null;
+  const ms = Date.now() - started;
+  const done = ok ? await debianInstalled(id) : false;
+  if (!done) {
+    const list = store.get('debianIncomplete', []);
+    const next = Array.isArray(list) ? list.filter((x) => x !== id) : [];
+    next.push(id);
+    store.set('debianIncomplete', next);
+  } else {
+    const list = store.get('debianIncomplete', []);
+    store.set('debianIncomplete', Array.isArray(list) ? list.filter((x) => x !== id) : []);
+  }
+  send({ type: 'debianProgress', progress: { phase: done ? 'done' : 'failed', id, name: t.name, ms } });
+  logEntry({ tool: 'debian_install', args: { id }, ok: done, note: out.slice(-400) });
+  return { ok: done, code: ok ? 0 : 1, ms, name: t.name, nameAr: t.nameAr, text: out.slice(-1500) };
+}
+
+function debianCancel() {
+  if (debianChild) {
+    try { debianChild.kill(); } catch (_) { /* gone */ }
+  }
+  if (debianRunning) {
+    const list = store.get('debianIncomplete', []);
+    const next = Array.isArray(list) ? list.slice() : [];
+    if (!next.includes(debianRunning)) next.push(debianRunning);
+    store.set('debianIncomplete', next);
+    send({ type: 'debianProgress', progress: { phase: 'cancelled', id: debianRunning } });
+    debianRunning = null;
+  }
+  return true;
 }
 
 /* ---------------------------------------------------------------- IPC */
@@ -357,7 +474,7 @@ handle('terminal:write', async (data) => terminal.write(data));
 handle('terminal:resize', async (cols, rows) => { terminal.resize(cols, rows); return true; });
 handle('terminal:status', async () => terminal.status());
 
-handle('programs:list', async (opts) => programs.list(opts || {}));
+handle('programs:list', async (opts) => programs.list(Object.assign({}, opts || {}, { debian: await wslState() })));
 handle('programs:launch', async (target) => {
   const r = await programs.launch(target);
   return r;
@@ -365,6 +482,9 @@ handle('programs:launch', async (target) => {
 handle('programs:install', async (id) => programs.install(String(id || '')));
 handle('wsl:state', async () => wslState());
 handle('wsl:setup', async () => wslSetupRun());
+handle('debian:installed', async (id) => debianInstalled(String(id || '')));
+handle('debian:install', async (id) => debianInstall(String(id || '')));
+handle('debian:cancel', async () => debianCancel());
 handle('programs:add', async (name, programPath) => programs.addProgram(name, programPath));
 handle('programs:remove', async (id) => programs.removeProgram(id));
 

@@ -15,7 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
-const { CATALOG, GROUPS, find } = require('./catalog');
+const { CATALOG, GROUPS, DEBIAN_TOOLS, find } = require('./catalog');
 
 const IS_WIN = process.platform === 'win32';
 const INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
@@ -98,6 +98,7 @@ class Programs {
 
   /** Everything on the screen: the catalogue with a real installed answer, plus his own entries. */
   async list(opts = {}) {
+    if (opts && opts.debian) this.debianState = opts.debian;
     const fresh = opts.refresh === true || !this.wingetCache || (Date.now() - this.wingetAt > 5 * 60 * 1000);
     if (fresh) {
       this.wingetCache = await wingetInstalledIds();
@@ -130,6 +131,37 @@ class Programs {
         sizeMb: entry.sizeMb || 0,
         curated: true,
         canInstall: !!this.wingetCache.available,
+      });
+    }
+    // The tools that live inside Debian, checked there rather than on Windows.
+    const debianReady = (this.debianState || {}).debian === true;
+    for (const t of DEBIAN_TOOLS) {
+      let there = false;
+      if (debianReady) {
+        const r = await run('wsl.exe', ['-d', 'Debian', '-u', 'root', '-e', 'bash', '-lc', 'command -v ' + t.check], { timeout: 25000 });
+        there = r.code === 0 && String(r.out).trim().length > 0;
+      }
+      rows.push({
+        id: t.id,
+        wingetId: '',
+        name: t.name,
+        nameAr: t.nameAr,
+        whatAr: t.whatAr,
+        whatEn: t.whatEn,
+        group: 'debian',
+        groupAr: 'جوه ديبيان',
+        groupEn: 'Inside Debian',
+        installed: there,
+        how: there ? 'debian' : '',
+        target: there ? 'wsl:' + t.check : '',
+        admin: 'no',
+        sizeMb: t.sizeMb,
+        minutes: t.minutes,
+        needsX: !!t.needsX,
+        curated: true,
+        canInstall: debianReady,
+        debian: true,
+        debianMissing: !debianReady,
       });
     }
     for (const p of this.custom()) {
