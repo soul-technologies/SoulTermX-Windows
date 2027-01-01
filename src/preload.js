@@ -39,7 +39,15 @@ contextBridge.exposeInMainWorld('soul', {
     askLocal: (text) => call('agent:askLocal', text),
     confirm: (approved) => call('agent:confirm', approved),
     reset: () => call('agent:reset'),
+    load: (history) => call('agent:load', history),
     escalate: (q) => call('agent:escalate', q),
+  },
+  conv: {
+    list: () => call('conv:list'),
+    get: (id) => call('conv:get', id),
+    create: (title) => call('conv:create', title),
+    append: (id, entry) => call('conv:append', id, entry),
+    remove: (id) => call('conv:remove', id),
   },
   term: {
     start: (kind, cols, rows) => call('terminal:start', kind, cols, rows),

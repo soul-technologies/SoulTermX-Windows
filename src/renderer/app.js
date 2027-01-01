@@ -13,6 +13,7 @@ const S = {
   lastUserText: '',
   status: null,
   statusLabel: '',
+  convId: null,
 };
 
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -215,8 +216,11 @@ $('#btnStop').addEventListener('click', async () => {
 });
 $('#btnReset').addEventListener('click', async () => {
   await window.soul.agent.reset();
-  $('#thread').innerHTML = '';
-  toast(tr('toast.saved'));
+  await newConv();
+});
+$('#btnNewConv').addEventListener('click', async () => {
+  await window.soul.agent.reset();
+  await newConv();
 });
 $('#btnEscalate').addEventListener('click', async () => {
   const last = $$('.msg.user').pop();
@@ -229,10 +233,85 @@ $('#btnEscalate').addEventListener('click', async () => {
   }
 });
 
+/* ------------------------------------------------------------ conversations */
+
+async function refreshConvList() {
+  const host = $('#convList');
+  if (!host) return;
+  let rows = [];
+  try { rows = await window.soul.conv.list(); } catch (e) { rows = []; }
+  host.innerHTML = '';
+  if (!rows.length) { host.appendChild(el('p', { class: 'hint', text: tr('conv.empty') })); return; }
+  rows.forEach((r) => {
+    const row = el('div', { class: 'convRow' + (r.id === S.convId ? ' active' : '') });
+    const open = el('button', { class: 'convOpen', text: r.title || tr('conv.untitled'), title: r.title || tr('conv.untitled') });
+    open.addEventListener('click', () => openConv(r.id));
+    const del = el('button', { class: 'convDel', text: '×', title: tr('conv.delete') });
+    del.addEventListener('click', async () => {
+      if (!window.confirm(tr('conv.confirmDelete'))) return;
+      try {
+        await window.soul.conv.remove(r.id);
+        if (r.id === S.convId) {
+          const left = await window.soul.conv.list();
+          if (left.length) await openConv(left[0].id);
+          else await newConv();
+        } else {
+          await refreshConvList();
+        }
+      } catch (e) { toast(String(e.message || e)); }
+    });
+    row.appendChild(open);
+    row.appendChild(del);
+    host.appendChild(row);
+  });
+}
+
+async function newConv() {
+  try {
+    const c = await window.soul.conv.create('');
+    S.convId = c.id;
+    S.lastUserText = '';
+    $('#thread').innerHTML = '';
+    await window.soul.agent.load([]);
+    await refreshConvList();
+  } catch (e) { toast(String(e.message || e)); }
+}
+
+async function openConv(id) {
+  try {
+    const c = await window.soul.conv.get(id);
+    if (!c) return;
+    S.convId = c.id;
+    const t = $('#thread');
+    t.innerHTML = '';
+    (c.entries || []).forEach((e) => {
+      if (e.kind === 'toolOut') { t.appendChild(el('div', { class: 'toolOut' + (e.ok === false ? ' fail' : ''), text: e.text })); return; }
+      if (e.kind === 'step') { t.appendChild(el('div', { class: 'step', text: e.text })); return; }
+      if (e.kind === 'small') { t.appendChild(el('div', { class: 'msg mind small', text: e.text })); return; }
+      t.appendChild(el('div', { class: 'msg ' + (e.kind === 'user' ? 'user' : 'mind'), text: e.text }));
+    });
+    const hist = [];
+    (c.entries || []).forEach((e) => {
+      if (e.kind === 'user') hist.push({ role: 'user', content: e.text });
+      else if (e.kind === 'mind') hist.push({ role: 'assistant', content: e.text });
+    });
+    await window.soul.agent.load(hist.slice(-12));
+    const lastUser = (c.entries || []).filter((e) => e.kind === 'user').pop();
+    S.lastUserText = lastUser ? lastUser.text : '';
+    scrollToEnd();
+    await refreshConvList();
+  } catch (e) { toast(String(e.message || e)); }
+}
+
+function saveEntry(entry) {
+  if (!S.convId) return;
+  window.soul.conv.append(S.convId, entry).then(() => refreshConvList()).catch(() => {});
+}
+
 /* events from the main process */
 window.soul.onEvent((ev) => {
   if (!ev || !ev.type) return;
-  if (ev.type === 'user') { addMsg('user', ev.text); return; }
+  if (ev.type === 'user') { addMsg('user', ev.text); saveEntry({ kind: 'user', text: ev.text }); return; }
   if (ev.type === 'status') {
     if (ev.phase === 'ready') { updateMindState(); return; }
     if (ev.phase) updateMindState();
@@ -250,6 +329,7 @@ window.soul.onEvent((ev) => {
     const stick = nearBottom();
     $('#thread').appendChild(out);
     if (stick) scrollToEnd();
+    saveEntry({ kind: 'toolOut', text: ev.text, ok: ev.ok });
     return;
   }
   if (ev.type === 'answer') {
@@ -260,7 +340,8 @@ window.soul.onEvent((ev) => {
     if (ev.steps) meta.push(ev.steps + ' ' + tr('chat.tools'));
     if (ev.ms) meta.push((ev.ms / 1000).toFixed(1) + 's');
     if (ev.via) meta.push(tr('chat.via.' + ev.via));
-    if (meta.length) addMsg('mind', meta.join(' · '), 'small');
+    if (meta.length) { addMsg('mind', meta.join(' · '), 'small'); saveEntry({ kind: 'small', text: meta.join(' · ') }); }
+    saveEntry({ kind: 'mind', text: ev.text, via: ev.via || '' });
     if (ev.refused) {
       const row = el('div', { class: 'step' }, []);
       const b = el('button', { class: 'ghost', text: tr('chat.tryLocal') });
@@ -275,6 +356,7 @@ window.soul.onEvent((ev) => {
     endStatus();
     endTurnClock();
     addMsg('mind', String(ev.text || tr('chat.cancelled')), 'small');
+    saveEntry({ kind: 'small', text: String(ev.text || tr('chat.cancelled')) });
     return;
   }
   if (ev.type === 'turnStart') { startTurnClock(); return; }
@@ -282,6 +364,7 @@ window.soul.onEvent((ev) => {
   if (ev.type === 'error') {
     endStatus();
     addMsg('mind', String(ev.text || ''), 'small');
+    saveEntry({ kind: 'small', text: String(ev.text || '') });
     toast(String(ev.text || tr('toast.error')));
     return;
   }
@@ -808,6 +891,11 @@ async function boot() {
   await refreshModels();
   applyLang();
   updateMindState();
+  try {
+    const rows = await window.soul.conv.list();
+    if (rows.length) await openConv(rows[0].id);
+    else await newConv();
+  } catch (e) { /* the chat still works without a saved list */ }
   if (!S.settings.onboardingDone) {
     addMsg('mind', S.lang === 'ar'
       ? 'أهلاً يا أحمد. أنا SoulTerm X على الكمبيوتر. ثبّت موديل من تبويب الموديلات وأنا أبدأ أنفّذ.'

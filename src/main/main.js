@@ -19,6 +19,7 @@ const { Agent } = require('./agent');
 const { Terminal } = require('./terminal');
 const { Updater } = require('./updater');
 const { Programs } = require('./programs');
+const { Conversations } = require('./conversations');
 
 const VERSION = require('../../package.json').version;
 const dataDir = app.getPath('userData');
@@ -32,6 +33,7 @@ let agent = null;
 let terminal = null;
 let updater = null;
 let programs = null;
+let convs = null;
 let pendingConfirm = null;
 const actionLog = [];
 
@@ -69,6 +71,7 @@ function boot() {
       send({ type: 'confirm', request: req });
     }),
   });
+  convs = new Conversations(path.join(dataDir, 'conversations'));
   programs = new Programs({ store, onLog: logEntry });
   tools.setLauncher((target) => programs.launch(target));
   terminal = new Terminal({
@@ -252,6 +255,17 @@ handle('llama:installRuntime', async () => {
 });
 
 handle('agent:ask', async (text) => agent.ask(String(text || '')));
+handle('agent:load', async (history) => {
+  agent.history = Array.isArray(history)
+    ? history.filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').slice(-12)
+    : [];
+  return true;
+});
+handle('conv:list', async () => convs.list());
+handle('conv:get', async (id) => convs.read(String(id || '')));
+handle('conv:create', async (title) => convs.create(title));
+handle('conv:append', async (id, entry) => convs.append(String(id || ''), entry || {}));
+handle('conv:remove', async (id) => convs.remove(String(id || '')));
 handle('agent:askLocal', async (text) => agent.ask(String(text || ''), { forceLocal: true }));
 handle('agent:cancel', async () => {
   agent.cancel();

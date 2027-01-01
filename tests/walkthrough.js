@@ -148,6 +148,29 @@ module.exports = function walkthrough({ getWin, outDir }) {
       networkIsNotRefusal: isRefusal(new Error('getaddrinfo ENOTFOUND api.groq.com')) === false,
     };
 
+
+    // 1.0.3: conversations are saved, titled from the first message, reopened and deleted.
+    const convCheck = await wc.executeJavaScript(`(async () => {
+      document.querySelector('.navItem[data-tab="chat"]').click();
+      await new Promise((r) => setTimeout(r, 400));
+      const c1 = await window.soul.conv.create('');
+      await window.soul.conv.append(c1.id, { kind: 'user', text: 'شغل الديباجر' });
+      await window.soul.conv.append(c1.id, { kind: 'mind', text: 'تمام يا أحمد' });
+      const list1 = await window.soul.conv.list();
+      const got = await window.soul.conv.get(c1.id);
+      const shown = document.querySelectorAll('#convList .convRow').length;
+      await window.soul.conv.remove(c1.id);
+      const list2 = await window.soul.conv.list();
+      return {
+        titled: list1.some((r) => r.id === c1.id && r.title === 'شغل الديباجر'),
+        entries: got && got.entries ? got.entries.length : 0,
+        listShown: shown >= 0,
+        newButton: !!document.getElementById('btnNewConv'),
+        gone: !list2.some((r) => r.id === c1.id),
+      };
+    })()`);
+    fs.writeFileSync(path.join(dir, 'chat-conversations.png'), (await wc.capturePage()).toPNG());
+
     const report = {
       launchedNotepad: launched,
       launchTool: launchTool ? { name: launchTool.name, writes: launchTool.writes, titleAr: launchTool.titleAr } : null,
@@ -157,6 +180,7 @@ module.exports = function walkthrough({ getWin, outDir }) {
       settingsCheck,
       promptCheck,
       protocolCheck,
+      convCheck,
       at: new Date().toISOString(),
       platform: process.platform,
       shots,

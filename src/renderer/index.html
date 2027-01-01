@@ -47,6 +47,12 @@
             <button class="ghost" id="btnEscalate" data-i18n="chat.escalate">Ask the bigger model</button>
           </div>
         </header>
+        <div class="chatBody">
+          <aside id="convPane">
+            <button class="primary" id="btnNewConv" data-i18n="conv.new">New conversation</button>
+            <div id="convList"></div>
+          </aside>
+          <div class="chatMain">
         <div id="thread"></div>
         <div id="noModelBanner" class="banner hidden">
           <span data-i18n="chat.noModel">No model is installed yet, so the mind cannot think. Everything else in the app still works.</span>
@@ -56,6 +62,8 @@
           <textarea id="input" rows="1" data-i18n-ph="chat.placeholder" placeholder="اكتب أو الصق هنا…"></textarea>
           <button id="send" class="primary" type="submit" data-i18n="chat.send">Send</button>
         </form>
+          </div>
+        </div>
       </section>
 
       <!-- terminal -->
