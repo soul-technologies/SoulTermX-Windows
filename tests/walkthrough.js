@@ -167,13 +167,57 @@ module.exports = function walkthrough({ getWin, outDir }) {
 
     // 1.0.6: command output must never be pasted into the state sentence.
     const wslTextCheck = await wc.executeJavaScript(`(() => {
-      const bad = { windows: true, build: 19045, enabled: false, defaultVersion: 0, distros: [],
+      const bad = { windows: true, build: 19045, enabled: false, defaultVersion: 0, distros: [], emptyDistros: false,
         debian: false, error: 'wsl-not-enabled',
         detail: 'Install (it, vby) The (system, vmay) Error (code: ; WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED)',
         setupPending: true, debianIncomplete: [{ id: 'debian:metasploit', name: 'Metasploit Framework', nameAr: 'ميتاسبلويت' }] };
       const lines = wslLines(bad).join(' | ');
-      return { text: lines, clean: lines.indexOf('WSL_E_') < 0 && lines.indexOf('vby') < 0 && lines.indexOf('(code:') < 0, hasArabic: lines.indexOf('مش مفعّل') >= 0 || lines.indexOf('مفيش') >= 0, namesIncomplete: lines.indexOf('ميتاسبلويت') >= 0 && lines.indexOf('debian:metasploit') < 0 };
+      // His machine, 1.0.6: WSL is on with no distribution. It must say that, not "not enabled", and
+      // it must not carry a reason line, because nothing failed.
+      const his = { windows: true, build: 19045, enabled: true, defaultVersion: 2, distros: [], emptyDistros: true,
+        debian: false, error: '', detail: 'Default Version: 2\\n\\nWindows Subsystem for Linux has no installed distributions.',
+        setupPending: false, debianIncomplete: [] };
+      const hisLines = wslLines(his).join(' | ');
+      const block = wslBlock(his, 'ملاحظة');
+      const blockCheck = { noteFirst: block.indexOf('ملاحظة') === 0, hasState: block.indexOf(tr('wsl.enabled')) > 0, noNote: wslBlock(his, '').indexOf('\\n') !== 0 };
+      return {
+        text: lines,
+        block: blockCheck,
+        clean: lines.indexOf('WSL_E_') < 0 && lines.indexOf('vby') < 0 && lines.indexOf('(code:') < 0,
+        hasArabic: lines.indexOf('مش مفعّل') >= 0 || lines.indexOf('مفيش') >= 0,
+        namesIncomplete: lines.indexOf('ميتاسبلويت') >= 0 && lines.indexOf('debian:metasploit') < 0,
+        his: {
+          text: hisLines,
+          noDisabled: hisLines.indexOf(tr('wsl.disabled')) < 0 && hisLines.indexOf('مش مفعّل') < 0,
+          singleTruth: hisLines.indexOf(tr('wsl.enabled')) < 0,
+          onButEmpty: hisLines.indexOf(tr('wsl.enabledNoDistro')) >= 0,
+          nextStep: hisLines.indexOf(tr('wsl.nextSetup')) >= 0,
+          noReason: hisLines.indexOf(tr('wsl.errStatus')) < 0 && hisLines.indexOf(tr('wsl.errNotEnabled')) < 0 && hisLines.indexOf(tr('wsl.errList')) < 0,
+          version: hisLines.indexOf(tr('wsl.version') + ': 2') >= 0,
+        },
+      };
     })()`);
+    // A press must always leave a message behind: on this box it cannot elevate, so it must say so.
+    await wc.executeJavaScript(`document.querySelector('#btnWslSetup').click()`);
+    await new Promise((r) => setTimeout(r, 4000));
+    const pressCheck = await wc.executeJavaScript(`(() => { try { return { note: S.wslNote || '', text: document.querySelector('#wslText').textContent || '', busy: !!S.wslBusy, btnEnabled: !document.querySelector('#btnWslSetup').disabled, toastShown: !document.querySelector('#toast').classList.contains('hidden') }; } catch (e) { return { err: String(e && e.message || e) }; } })()`);
+    // Render his state in the card and photograph it, so the line is judged from pixels, not strings.
+    await wc.executeJavaScript(`document.querySelector('.navItem[data-tab="programs"]').click()`);
+    await new Promise((r) => setTimeout(r, 1200));
+    const wslShot = await wc.executeJavaScript(`(() => { try {
+      const card = document.querySelector('#wslCard');
+      card.classList.remove('hidden');
+      const st = { windows: true, build: 19045, enabled: true, defaultVersion: 2, distros: [], emptyDistros: true,
+        debian: false, error: '', setupPending: false, debianIncomplete: [] };
+      document.querySelector('#wslText').textContent = wslLines(st).join('\\n');
+      showDetail('Default Version: 2\\n\\nWindows Subsystem for Linux has no installed distributions.');
+      card.scrollIntoView({ block: 'center' });
+      return true;
+    } catch (e) { return String(e && e.message || e); }
+    })()`);
+    await new Promise((r) => setTimeout(r, 600));
+    fs.writeFileSync(path.join(dir, 'wsl-his-state.png'), (await wc.capturePage()).toPNG());
+    shots.push(path.join(dir, 'wsl-his-state.png'));
 
     // 1.0.3: conversations are saved, titled from the first message, reopened and deleted.
     const convCheck = await wc.executeJavaScript(`(async () => {
@@ -217,6 +261,8 @@ module.exports = function walkthrough({ getWin, outDir }) {
       promptCheck,
       protocolCheck,
       wslTextCheck,
+      wslShot,
+      pressCheck,
       convCheck,
       at: new Date().toISOString(),
       platform: process.platform,

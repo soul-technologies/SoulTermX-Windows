@@ -14,6 +14,7 @@ const { spawn } = require('child_process');
 
 const { Store } = require('./store');
 const tools = require('./tools');
+const { interpretWsl } = require('./wslparse');
 const { Llama } = require('./llama');
 const { Models } = require('./models');
 const { Agent } = require('./agent');
@@ -118,10 +119,23 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   if (process.env.SOUL_SMOKE) {
+    // In smoke mode the renderer's own errors are printed: a silent renderer failure is what a smoke
+    // test must never hide.
+    win.webContents.on('console-message', (e, level, message) => {
+      const msg = (e && e.message) || message;
+      if (msg) console.log('RENDERER ' + msg);
+    });
     const walk = require('../../tests/walkthrough');
     win.webContents.once('did-finish-load', () => {
       walk({ getWin: () => win, outDir: process.env.SOUL_SMOKE_DIR })
-        .then((r) => { console.log('SMOKE_OK ' + JSON.stringify({ shots: r.shots.length, tools: r.tools, calc: r.calc })); app.exit(0); })
+        .then((r) => {
+          // Stop the pty and the model before exiting: leaving them to the process teardown made the
+          // smoke run die on a native error after it had already passed.
+          try { if (terminal) terminal.stop(); } catch (_) { /* already gone */ }
+          try { if (llama) llama.stop(); } catch (_) { /* already gone */ }
+          console.log('SMOKE_OK ' + JSON.stringify({ shots: r.shots.length, tools: r.tools, calc: r.calc }));
+          setTimeout(() => app.exit(0), 300);
+        })
         .catch((e) => { console.error('SMOKE_FAIL ' + (e && e.stack ? e.stack : e)); app.exit(2); });
     });
   }
@@ -173,6 +187,7 @@ async function wslState() {
     defaultVersion: 0,
     distros: [],
     debian: false,
+    emptyDistros: false,
     error: '',
     detail: '',
     setupPending: !!store.get('wslRestartPending', false),
@@ -187,35 +202,45 @@ async function wslState() {
 
   const status = await tools.runShell('wsl.exe --status', { shell: 'powershell', timeout: 25000 });
   const sOut = cleanOut(status.out, 800);
-  if (status.code === 0) {
-    base.enabled = true;
-    const v = /Default Version:\s*(\d+)/i.exec(sOut);
-    if (v) base.defaultVersion = parseInt(v[1], 10) || 0;
-  } else if (/optional component|WSL_E_WSL_OPTIONAL_COMPONENT_REQUIRED|not installed|not enabled/i.test(sOut)) {
-    base.enabled = false;
-    base.error = 'wsl-not-enabled';
-  } else {
-    base.error = 'wsl-status-failed';
-  }
-
   const list = await tools.runShell('wsl.exe -l -v', { shell: 'powershell', timeout: 25000 });
   const lOut = cleanOut(list.out, 800);
-  // Only a real table is a list of distributions. Anything else is an error message, and it is kept
-  // as detail, never parsed into "distros" and never pasted into a sentence.
-  const table = list.code === 0 && /NAME\s+STATE\s+VERSION/i.test(lOut);
-  if (table) {
-    const lines = lOut.split('\n').map((l) => l.trim()).filter(Boolean);
-    const headerAt = lines.findIndex((l) => /NAME\s+STATE\s+VERSION/i.test(l));
-    base.distros = lines.slice(headerAt + 1).map((l) => {
-      const parts = l.split(/\s+/);
-      return { name: (parts[0] || '').replace(/^\*/, ''), state: parts[1] || '', version: parts[2] || '' };
-    }).filter((d) => d.name && !/^[-\s]*$/.test(d.name));
-  }
+  // What WSL answered decides the verdict, not its exit code: see wslparse.js.
+  const read = interpretWsl({ statusCode: status.code, statusOut: sOut, listCode: list.code, listOut: lOut });
+  base.enabled = read.enabled;
+  base.defaultVersion = read.defaultVersion;
+  base.distros = read.distros;
+  base.emptyDistros = read.enabled && read.distros.length === 0;
+  base.error = read.error;
+  const hasTable = /NAME\s+STATE\s+VERSION/i.test(lOut);
   base.debian = base.distros.some((d) => /debian/i.test(d.name));
   if (base.debian && base.setupPending) { store.set('wslRestartPending', false); base.setupPending = false; }
-  if (!table && list.code !== 0 && !base.error) base.error = 'wsl-list-failed';
-  base.detail = cleanOut((status.code === 0 ? sOut : '') + (table ? '' : '\n' + lOut), 900);
+  // The detail box keeps both real answers, whatever their exit codes: that is the evidence behind the line.
+  base.detail = cleanOut([sOut, hasTable ? '' : lOut].filter(Boolean).join('\n'), 900);
   return base;
+}
+
+let wslProc = null;
+
+/** Run wsl.exe directly (no shell in the way) so the child can be stopped and its exit code is real. */
+function runWslCommand(args, timeout) {
+  return new Promise((resolve) => {
+    const child = spawn('wsl.exe', args, { windowsHide: true });
+    wslProc = child;
+    let out = '';
+    let done = false;
+    const finish = (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (wslProc === child) wslProc = null;
+      resolve({ code, out: cleanOut(out, 1200) });
+    };
+    const timer = setTimeout(() => { try { child.kill(); } catch (_) { /* gone */ } finish(124); }, timeout);
+    child.stdout.on('data', (d) => { out += d.toString(); });
+    child.stderr.on('data', (d) => { out += d.toString(); });
+    child.on('error', (e) => { out += String(e && e.message ? e.message : e); finish(127); });
+    child.on('close', (c) => finish(c == null ? 0 : c));
+  });
 }
 
 /**
@@ -225,46 +250,52 @@ async function wslState() {
  */
 async function wslSetupRun() {
   const before = await wslState();
-  if (before.debian) {
-    return { ok: true, text: 'Debian is already installed on this machine', state: before, restart: false };
+  if (before.debian) return { ok: true, code: 'already', restart: false, state: before, detail: '' };
+  let detail = '';
+
+  // WSL is already on: installing a distribution needs no administrator rights, so there is no UAC
+  // prompt to miss and nothing to enable. This is his machine's state, and it is the path that must work.
+  if (before.enabled) {
+    const first = await runWslCommand(['--install', '-d', 'Debian', '--no-launch'], 25 * 60 * 1000);
+    detail = first.out;
+    let after = await wslState();
+    if (after.debian) return { ok: true, code: 'ready', restart: false, state: after, detail };
+    if (first.code === 124) return { ok: false, code: 'cancelled', restart: false, state: after, detail };
+    // Older inbox wsl.exe has no --no-launch: ask again the plain way rather than stopping.
+    if (/unknown|unrecognized|invalid|not a valid|Invalid command line option|--no-launch/i.test(detail)) {
+      const second = await runWslCommand(['--install', '-d', 'Debian'], 25 * 60 * 1000);
+      detail = cleanOut(detail + '\n' + second.out, 1200);
+      after = await wslState();
+      if (after.debian) return { ok: true, code: 'ready', restart: false, state: after, detail };
+      if (second.code === 124) return { ok: false, code: 'cancelled', restart: false, state: after, detail };
+    }
+    if (/restart|reboot/i.test(detail)) {
+      store.set('wslRestartPending', true);
+      return { ok: true, code: 'restart-needed', restart: true, state: after, detail };
+    }
+    return { ok: false, code: 'failed', restart: false, state: after, detail, command: 'wsl --install -d Debian' };
   }
-  let command;
-  if (before.build && before.build >= 19041) {
-    command = "Start-Process -FilePath wsl.exe -ArgumentList '--install','-d','Debian','--no-launch' -Verb RunAs -Wait -PassThru | Select-Object -ExpandProperty ExitCode";
-  } else {
-    command = "Start-Process -FilePath dism.exe -ArgumentList '/online','/enable-feature','/featurename:Microsoft-Windows-Subsystem-Linux','/all','/norestart' -Verb RunAs -Wait -PassThru | Select-Object -ExpandProperty ExitCode";
-  }
-  const r = await tools.runShell(command, { shell: 'powershell', timeout: 20 * 60 * 1000 });
+
+  // WSL is off: this genuinely needs administrator rights, so Windows must ask.
+  const elevate = before.build && before.build >= 19041
+    ? "Start-Process -FilePath wsl.exe -ArgumentList '--install','-d','Debian','--no-launch' -Verb RunAs -Wait -PassThru | Select-Object -ExpandProperty ExitCode"
+    : "Start-Process -FilePath dism.exe -ArgumentList '/online','/enable-feature','/featurename:Microsoft-Windows-Subsystem-Linux','/all','/norestart' -Verb RunAs -Wait -PassThru | Select-Object -ExpandProperty ExitCode";
+  const r = await tools.runShell(elevate, { shell: 'powershell', timeout: 20 * 60 * 1000 });
   const out = String(r.out || '');
-  const declined = /canceled by the user|cancelled by the user|operation was canceled|Access is denied|The operation was canceled/i.test(out);
+  detail = cleanOut(out, 1200);
   store.set('wslSetupAt', new Date().toISOString());
   const state = await wslState();
-  const detail = cleanOut(out, 900);
-  if (declined) {
-    return { ok: false, declined: true, restart: false, state, detail, text: 'Windows asked for administrator rights and the answer was no, so nothing was changed.' };
+  if (/canceled by the user|cancelled by the user|operation was canceled|The operation was canceled|Access is denied/i.test(out)) {
+    return { ok: false, code: 'declined', restart: false, state, detail };
   }
   if (r.code !== 0) {
-    return { ok: false, restart: false, state, detail, text: 'Windows answered with an error. The details are below.' };
+    // The launch itself usually fails here (no prompt, policy, no interactive desktop). Say so and hand
+    // him the exact command instead of redrawing the state as if nothing had happened.
+    return { ok: false, code: 'manual', restart: false, state, detail, command: 'wsl --install -d Debian' };
   }
   store.set('wslRestartPending', true);
-  const after = await wslState();
-  if (after.debian) {
-    return {
-      ok: true,
-      restart: true,
-      state: after,
-      detail,
-      text: 'WSL is on and Debian is installed. Windows needs one restart before Debian can start: restart Windows yourself, then open this app again and Debian will be ready.',
-    };
-  }
-  return {
-    ok: true,
-    restart: true,
-    state: after,
-    detail,
-    next: 'restart-then-setup-again',
-    text: 'WSL is switched on. Windows needs one restart now. After the restart, open this app and press the setup button once more: that finishes installing Debian.',
-  };
+  if (state.debian) return { ok: true, code: 'ready', restart: true, state, detail };
+  return { ok: true, code: 'restart-needed', restart: true, state, detail };
 }
 
 /* ---------------------------------------------------------------- Debian-side tools */
@@ -518,6 +549,11 @@ handle('programs:launch', async (target) => {
 handle('programs:install', async (id) => programs.install(String(id || '')));
 handle('wsl:state', async () => wslState());
 handle('wsl:setup', async () => wslSetupRun());
+handle('wsl:cancel', async () => {
+  if (!wslProc) return false;
+  try { wslProc.kill(); } catch (_) { /* gone */ }
+  return true;
+});
 handle('debian:installed', async (id) => debianInstalled(String(id || '')));
 handle('debian:install', async (id) => debianInstall(String(id || '')));
 handle('debian:cancel', async () => debianCancel());

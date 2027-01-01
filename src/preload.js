@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('soul', {
   wsl: {
     state: () => call('wsl:state'),
     setup: () => call('wsl:setup'),
+    cancel: () => call('wsl:cancel'),
   },
   debian: {
     installed: (id) => call('debian:installed', id),

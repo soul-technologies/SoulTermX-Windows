@@ -242,3 +242,21 @@ Open follow-ups if he wants them:
   sha256 8c15070fbe4fef5cf7cd40fc952fba43a00ae06792ae369c7da831ee0527a77c.
 - Repo public since 19:44:01 Cairo on his word; stays public until he says close.
 - NOT in the zip: hiding the empty conversation row. Fixed here, verified, waiting for the next build.
+
+## 1.0.6 shipped (2027-01-01)
+- Commit 7482151, tag v1.0.6, CI run #31 green on windows-latest (smoke incl. the new wslTextCheck).
+- Release: https://github.com/soul-technologies/SoulTermX-Windows-Releases/releases/tag/v1.0.6
+  Asset SoulTermX-Windows-1.0.6-portable.zip, 162,961,376 bytes,
+  sha256 7de3b71bbb15348e68e00141bc42c11ee5c07b53a114b8210d862b73d3c97c2e, plus version.json.
+- Verified anonymously: releases/latest = v1.0.6, both assets, full download hash matches the manifest.
+- One-day token soultermx-106-build deleted after publishing (list no longer shows it; API returns 401).
+
+## 1.0.7 (in progress)
+- Cause of "setup does nothing": the renderer overwrote its own outcome sentence with refreshWsl() right
+  after the press, the setup command's output was never shown, and the app always went through UAC even
+  when WSL was already enabled. Now: enabled -> install Debian directly (no elevation, --no-launch with a
+  plain-command fallback); every press leaves a sentence on screen; failure prints the exact command for
+  an elevated PowerShell; Stop while it runs.
+- Verdict fixed: wslparse.js reads what wsl.exe answers (status block, "no installed distributions")
+  instead of the exit code; the default-distro asterisk no longer eats the distribution name.
+- Local smoke green (8 shots, includes wsl-his-state.png). Waiting on the token go-ahead to build/publish.

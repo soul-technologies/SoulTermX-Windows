@@ -54,8 +54,67 @@ child.on('close', (code) => {
     if (!report.calc || report.calc !== '391') problems.push('the calculator tool returned ' + JSON.stringify(report.calc));
     if (!report.sysInfo || !/OS:/.test(report.sysInfo)) problems.push('sys_info returned nothing usable');
     if (!report.models || !report.models.models || report.models.models.length < 3) problems.push('the model catalogue did not load');
+    if (!report.pressCheck) problems.push('the setup press was not checked');
+    else {
+      if (!report.pressCheck.note) problems.push('pressing "set up Debian" left no message on screen');
+      if (report.pressCheck.busy) problems.push('the setup press left the button stuck busy');
+      if (!report.pressCheck.btnEnabled) problems.push('the setup button stayed disabled after the press');
+      if (report.pressCheck.toastShown) problems.push('the setup result is drawn as a floating toast over the program list');
+    }
+    const wt = report.wslTextCheck;
+    if (!wt) problems.push('the WSL state line was not checked');
+    else {
+      if (!wt.clean) problems.push('the WSL state line still contains raw command text');
+      if (!wt.hasArabic) problems.push('the WSL state line lost its Arabic sentences');
+      if (!wt.namesIncomplete) problems.push('Debian tool names are not shown in Arabic');
+      if (!wt.his) problems.push('his machine state was not checked');
+      else {
+        if (!wt.his.noDisabled) problems.push('WSL on with no distribution still shows a disabled line');
+        if (!wt.his.singleTruth) problems.push('the card shows two verdict lines that can read as opposites');
+        if (!wt.his.onButEmpty) problems.push('WSL on with no distribution does not say so');
+        if (!wt.his.nextStep) problems.push('the next step (set up Debian) is missing from the line');
+        if (!wt.his.noReason) problems.push('a reason line is shown when nothing failed');
+        if (!wt.his.version) problems.push('the default WSL version is missing from the line');
+      }
+    }
   }
   console.log(stdout.trim());
+  // The WSL verdict is the thing he reported broken twice: prove the rules against his machine's real
+  // answers (feature on, no distribution, exit code 1) and against the machine running this test.
+  if (process.platform === 'win32') {
+    const { interpretWsl } = require(path.join(root, 'src', 'main', 'wslparse.js'));
+    const hisStatus = 'Default Version: 2\r\n\r\nWindows Subsystem for Linux has no installed distributions.\r\nDistributions can be installed by visiting the Microsoft Store:\r\nhttps://aka.ms/wslstore\r\n';
+    const his = interpretWsl({ statusCode: 1, statusOut: hisStatus, listCode: 1, listOut: hisStatus });
+    if (!his.enabled) problems.push('WSL: a working install with no distribution was read as "not enabled"');
+    if (his.defaultVersion !== 2) problems.push('WSL: default version 2 was not read (got ' + his.defaultVersion + ')');
+    if (his.error) problems.push('WSL: a working install with no distribution was reported as an error (' + his.error + ')');
+    const off = interpretWsl({
+      statusCode: 1,
+      statusOut: 'The Windows Subsystem for Linux optional component is not enabled. Please enable it and try again.\r\nSee https://aka.ms/wslinstall for details.',
+      listCode: 1,
+      listOut: '',
+    });
+    if (off.enabled || off.error !== 'wsl-not-enabled') problems.push('WSL: the feature-off answer was not read as not enabled (got ' + off.error + ')');
+    const withDistro = interpretWsl({
+      statusCode: 0,
+      statusOut: 'Default Version: 2\r\n\r\nDefault Distribution: Ubuntu\r\n',
+      listCode: 0,
+      listOut: '  NAME      STATE           VERSION\r\n* Ubuntu    Running         2\r\n',
+    });
+    if (!withDistro.enabled || withDistro.distros.length !== 1 || withDistro.distros[0].name !== 'Ubuntu') problems.push('WSL: a real distribution list was not parsed');
+
+    // And what this machine actually answers, read through the same rules.
+    const run = (cmd, args) => {
+      const r = require('child_process').spawnSync(cmd, args, { encoding: 'utf8', timeout: 60000 });
+      return { code: typeof r.status === 'number' ? r.status : -1, out: String(r.stdout || '') + String(r.stderr || '') };
+    };
+    const st = run('wsl.exe', ['--status']);
+    const ls = run('wsl.exe', ['-l', '-v']);
+    const real = interpretWsl({ statusCode: st.code, statusOut: st.out, listCode: ls.code, listOut: ls.out });
+    console.log('WSL on this runner: status exit ' + st.code + ', list exit ' + ls.code + ', verdict ' + JSON.stringify({ enabled: real.enabled, version: real.defaultVersion, distros: real.distros.map((d) => d.name), error: real.error }));
+    if (/Default Version|Default Distribution/i.test(st.out) && !real.enabled) problems.push('WSL: this machine printed a status block and was read as not enabled');
+    if (/NAME\s+STATE\s+VERSION/i.test(ls.out) && real.distros.length === 0) problems.push('WSL: this machine listed distributions and none were parsed');
+  }
   // Every catalogue id must exist in winget before a build ships: a guessed id would fail in front
   // of him, or install the wrong thing.
   if (process.platform === 'win32' && !problems.length) {

@@ -114,6 +114,7 @@ button.link { background: none; border: 0; color: var(--mint); text-decoration: 
 .step { align-self: flex-start; font-size: 13.5px; color: var(--dim); display: flex; gap: 8px; align-items: center; min-height: 22px; }
 .statusText { font-size: 13.5px; }
 .step .pill { background: #10202a; border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; color: var(--mint); font-family: var(--mono); font-size: 12.5px; }
+#wslText { white-space: pre-line; overflow-wrap: anywhere; }
 .toolOut {
   align-self: stretch; font-family: var(--mono); font-size: 13px; line-height: 1.55; color: #b8cbdb;
   background: #0a1219; border: 1px solid var(--line); border-radius: 10px;

@@ -1,5 +1,35 @@
 # SoulTerm X for Windows - release notes
 
+## 1.0.7
+
+### بالعربي
+
+**سطر حالة WSL بقى يقول الحقيقة الصح.** كان بيحكم على WSL من كود خروج الأمر، و`wsl --status` بيرجع كود خطأ حتى وهو شغال عادي لو مفيش توزيعة متسطبة. فالسطر كان بيقول "WSL مش مفعّل" وفي نفس الوقت يقول "إصدار WSL الافتراضي: 2" - تناقض. دلوقتي الحكم من كلام WSL نفسه: لو ردّ بحالة حقيقية يبقى WSL شغال. وفي حالتك بالتحديد السطر بقى بيقول: WSL شغال، بس مفيش أي توزيعة جواه، والخطوة الجاية دوس "جهّز ديبيان".
+
+**"مفيش توزيعات" مش خطأ.** الرد ده بقى حالة عادية، فسطر "السبب" مش بيظهر لما مفيش فشل فعلي.
+
+**التوزيعة الافتراضية كانت بتختفي من القايمة.** علامة النجمة (*) اللي WSL بيحطها جنب التوزيعة الافتراضية كانت بتخلي الاسم يتشال بالكامل، فديبيان كانت هتختفي من السطر بعد ما تتسطّب. اتصلحت.
+
+**كل سطر في مكانه.** حالة WSL بقت سطور منفصلة تحت بعض بدل ما تتلزق في سطر واحد طويل.
+
+**حكم واحد للكارت.** لما WSL شغال ومفيش توزيعة، الكارت بيقولها في جملة واحدة بس - مفيش سطر تاني ممكن يتقري عكسه.
+
+**رسالة التجهيز مابقتش تطلع فوق قايمة البرامج.** نتيجة الضغط على "جهّز ديبيان" بقت تظهر جوه كارت ديبيان نفسه، مش كتنبيه عايم فوق صف برنامج تاني.
+
+### English
+
+**The WSL state line tells the truth now.** It judged WSL from the command's exit code, and `wsl --status` returns an error code even on a healthy install that simply has no distribution yet. So the line said "WSL is not enabled" while the same line said "Default WSL version: 2" - a contradiction. The verdict now comes from what WSL itself answers: a real status block means WSL is on. On his machine the line now reads: WSL is on, nothing is installed inside it, and the next step is to press "Set up Debian".
+
+**"No distributions" is not a failure.** That answer is now an ordinary state, so the reason line only appears when something actually failed.
+
+**The default distribution was dropping out of the list.** The asterisk WSL puts next to the default distribution made the whole name get thrown away, so Debian would have vanished from the line once installed. Fixed.
+
+**Each fact on its own line.** The WSL state is now separate lines instead of one long wrapped paragraph.
+
+**One verdict per card.** When WSL is on with no distribution, one sentence says exactly that - there is no second line that can be read as its opposite.
+
+**The setup result no longer floats over the program list.** Pressing "Set up Debian" answers inside the Debian card itself, not as a toast drawn on top of another program's row.
+
 ## 1.0.6
 
 ### بالعربي

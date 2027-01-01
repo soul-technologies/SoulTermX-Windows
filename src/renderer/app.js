@@ -648,18 +648,42 @@ function showDetail(text) {
 }
 
 /** The WSL state in plain words: what is on, what is missing, and why if a command failed. */
+const WSL_RESULT = {
+  ready: 'wsl.resReady',
+  'restart-needed': 'wsl.resRestart',
+  declined: 'wsl.resDeclined',
+  failed: 'wsl.resFailed',
+  manual: 'wsl.resManual',
+  already: 'wsl.resAlready',
+  cancelled: 'wsl.resCancelled',
+};
+
+/** The press's answer first, then the state: the screen never looks untouched after a press. */
+function wslBlock(st, note) {
+  return (note ? [note, ''] : []).concat(wslLines(st)).join('\n');
+}
+
 function wslLines(st) {
   const lines = [];
   if (!st) { lines.push(tr('wsl.stateUnknown')); return lines; }
   if (st.build) lines.push(tr('wsl.build') + ': ' + st.build);
-  lines.push((st.enabled ? tr('wsl.enabled') : tr('wsl.disabled')));
-  if (st.defaultVersion) lines.push(tr('wsl.version') + ': ' + st.defaultVersion);
-  if (st.distros && st.distros.length) {
-    lines.push(tr('wsl.distros') + ': ' + st.distros.map((d) => d.name + (d.state ? ' (' + d.state + (d.version ? ', v' + d.version : '') + ')' : '')).join(' · '));
+  const hasDistros = !!(st.distros && st.distros.length);
+  // One truth per card. When WSL is on but empty, that single sentence carries both facts; there is no
+  // separate "enabled" line to be read against it.
+  if (!st.enabled) {
+    lines.push(tr('wsl.disabled'));
+  } else if (!hasDistros) {
+    lines.push(tr('wsl.enabledNoDistro'));
   } else {
-    lines.push(tr('wsl.noDistros'));
+    lines.push(tr('wsl.enabled'));
+    lines.push(tr('wsl.distros') + ': ' + st.distros.map((d) => d.name + (d.state ? ' (' + d.state + (d.version ? ', v' + d.version : '') + ')' : '')).join(' · '));
   }
-  lines.push(st.debian ? tr('wsl.debianReady') : tr('wsl.debianMissing'));
+  if (st.defaultVersion) lines.push(tr('wsl.version') + ': ' + st.defaultVersion);
+  // When the verdict line already said Debian is missing, it is not repeated.
+  const alreadySaid = st.enabled && !hasDistros && !st.debian;
+  if (st.debian) lines.push(tr('wsl.debianReady'));
+  else if (!alreadySaid) lines.push(tr('wsl.debianMissing'));
+  if (!st.debian) lines.push(tr('wsl.nextSetup'));
   if (st.setupPending) lines.push(tr('wsl.restartStillPending'));
   if (st.debianIncomplete && st.debianIncomplete.length) {
     lines.push(tr('wsl.incomplete') + ': ' + st.debianIncomplete.map((x) => (S.lang === 'ar' ? (x.nameAr || x.name || x.id) : (x.name || x.id))).join(', '));
@@ -696,30 +720,53 @@ async function installDebian(row) {
 async function refreshWsl() {
   const card = $('#wslCard');
   const text = $('#wslText');
-  if (!card || !text) return;
-  let st = null;
-  try { st = await window.soul.wsl.state(); } catch (e) { st = null; }
-  if (!st || st.windows === false || st.error === 'not-windows') { card.classList.add('hidden'); return; }
-  card.classList.remove('hidden');
-  text.textContent = wslLines(st).join('\n');
-  showDetail(st.detail || '');
-  if (st.debian) $('#btnWslSetup').classList.add('hidden');
-  else $('#btnWslSetup').classList.remove('hidden');
-  if (st.needsRestart || st.setupPending) $('#btnWslRestart').classList.remove('hidden');
-  window.__wslState = st;
+  if (!card || !text) return Promise.resolve(null);
+  return (async () => {
+    let st = null;
+    try { st = await window.soul.wsl.state(); } catch (e) { st = null; }
+    if (!st || st.windows === false || st.error === 'not-windows') { card.classList.add('hidden'); return null; }
+    card.classList.remove('hidden');
+    // The answer to the last press stays on screen above the state: a press that silently turns back
+    // into the same picture is the exact complaint this fixes.
+    text.textContent = wslBlock(st, S.wslNote);
+    // The detail of the last press wins over the state's own detail, so an error stays readable.
+    if (!S.wslNote) showDetail(st.detail || '');
+    if (st.debian) $('#btnWslSetup').classList.add('hidden');
+    else $('#btnWslSetup').classList.remove('hidden');
+    if (st.needsRestart || st.setupPending) $('#btnWslRestart').classList.remove('hidden');
+    window.__wslState = st;
+    return st;
+  })();
 }
 
 $('#btnWslSetup').addEventListener('click', async () => {
   const text = $('#wslText');
-  text.textContent = tr('wsl.working');
+  const btn = $('#btnWslSetup');
+  if (S.wslBusy) return;
+  S.wslBusy = true;
+  btn.disabled = true;
+  $('#btnWslStop').classList.remove('hidden');
+  S.wslNote = tr('wsl.working');
+  text.textContent = S.wslNote;
   try {
     const r = await window.soul.wsl.setup();
-    text.textContent = (r && r.ok) ? (r.restart ? tr('wsl.restart') : tr('wsl.ready')) : tr('wsl.failed');
-    if (r && r.ok && r.restart) $('#btnWslRestart').classList.remove('hidden');
-    if (r && !r.ok) toast(tr('wsl.failed'), 7000);
+    const key = WSL_RESULT[(r && r.code) || 'failed'] || 'wsl.resFailed';
+    S.wslNote = tr(key);
+    if (r && r.command) S.wslNote += '\n' + tr('wsl.runManual') + '\n' + r.command;
+    if (r && r.detail) showDetail(r.detail);
+    if (r && r.restart) $('#btnWslRestart').classList.remove('hidden');
   } catch (e) {
-    text.textContent = tr('wsl.failed') + ': ' + String(e.message || e);
+    S.wslNote = tr('wsl.resFailed') + '\n' + cleanText(String(e.message || e));
+  } finally {
+    S.wslBusy = false;
+    btn.disabled = false;
+    $('#btnWslStop').classList.add('hidden');
   }
+  refreshWsl();
+});
+$('#btnWslStop').addEventListener('click', async () => {
+  S.wslNote = tr('wsl.resCancelled');
+  try { await window.soul.wsl.cancel(); } catch (e) { /* nothing running */ }
   refreshWsl();
 });
 $('#btnWslCheck').addEventListener('click', () => refreshWsl());
