@@ -50,6 +50,7 @@ function applyLang() {
   $$('[data-ask]').forEach((b) => b.classList.toggle('active', b.dataset.ask === S.settings.askLevel));
   renderModels();
   renderTools();
+  renderPrograms();
   renderLog();
   updateMindState();
 }
@@ -61,6 +62,7 @@ function showTab(name) {
   $$('.panel').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + name));
   if (name === 'terminal') ensureTerminal();
   if (name === 'models') refreshModels();
+  if (name === 'programs') renderPrograms();
   if (name === 'log') renderLog();
 }
 
@@ -316,6 +318,75 @@ $('#termKind').addEventListener('change', async () => {
   S.termStarted = false;
   if (S.term) { try { S.term.dispose(); } catch (_) { /* ignore */ } S.term = null; }
   ensureTerminal();
+});
+
+/* ------------------------------------------------------------ programs */
+
+async function renderPrograms() {
+  const host = $('#programList');
+  if (!host) return;
+  host.innerHTML = '';
+  let list = [];
+  try { list = await window.soul.programs.list(); } catch (e) { toast(String(e.message || e)); return; }
+  list.forEach((p) => {
+    const title = S.lang === 'ar' ? p.nameAr : p.name;
+    const what = S.lang === 'ar' ? p.whatAr : p.whatEn;
+    const state = p.installed ? tr('programs.installed') : (p.note === 'missing-path' ? tr('programs.missing') : tr('programs.notInstalled'));
+    const actions = el('div', { class: 'modelActions' });
+    if (p.installed) {
+      actions.appendChild(el('button', {
+        class: 'primary',
+        text: tr('programs.launch'),
+        onclick: async () => {
+          try {
+            await window.soul.programs.launch(p.id);
+            toast(tr('programs.opened') + ' · ' + title);
+          } catch (e) { toast(String(e.message || e)); }
+        },
+      }));
+    } else if (p.download) {
+      actions.appendChild(el('button', {
+        class: 'ghost',
+        text: tr('programs.download'),
+        onclick: () => window.soul.app.openExternal(p.download),
+      }));
+    }
+    if (!p.curated) {
+      actions.appendChild(el('button', {
+        class: 'ghost',
+        text: tr('programs.remove'),
+        onclick: async () => { await window.soul.programs.remove(p.id); renderPrograms(); },
+      }));
+    }
+    host.appendChild(el('div', { class: 'modelCard' + (p.installed ? ' sel' : '') }, [
+      el('div', {}, [
+        el('h3', { text: title }),
+        el('p', { text: what }),
+        el('div', { class: 'toolMeta' }, [
+          el('span', { class: 'tag' + (p.installed ? '' : ' writes'), text: state }),
+          p.target ? el('span', { class: 'tag', text: p.target }) : el('span', {}),
+        ]),
+      ]),
+      actions,
+    ]));
+  });
+  if (!list.length) host.appendChild(el('p', { class: 'hint', text: '—' }));
+}
+
+$('#btnAddProgram').addEventListener('click', () => $('#addProgramForm').classList.toggle('hidden'));
+$('#progBrowse').addEventListener('click', async () => {
+  const chosen = await window.soul.app.chooseFile();
+  if (chosen) $('#progPath').value = chosen;
+});
+$('#progSave').addEventListener('click', async () => {
+  try {
+    await window.soul.programs.add($('#progName').value, $('#progPath').value);
+    $('#progName').value = '';
+    $('#progPath').value = '';
+    $('#addProgramForm').classList.add('hidden');
+    toast(tr('toast.saved'));
+    renderPrograms();
+  } catch (e) { toast(String(e.message || e)); }
 });
 
 /* ------------------------------------------------------------ tools */

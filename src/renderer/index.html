@@ -19,6 +19,7 @@
       <nav id="nav">
         <button class="navItem active" data-tab="chat"><i>◆</i><span data-i18n="nav.chat">Chat</span></button>
         <button class="navItem" data-tab="terminal"><i>▮</i><span data-i18n="nav.terminal">Terminal</span></button>
+        <button class="navItem" data-tab="programs"><i>▶</i><span data-i18n="nav.programs">Programs</span></button>
         <button class="navItem" data-tab="tools"><i>⚒</i><span data-i18n="nav.tools">Tools</span></button>
         <button class="navItem" data-tab="models"><i>◍</i><span data-i18n="nav.models">Models</span></button>
         <button class="navItem" data-tab="log"><i>≡</i><span data-i18n="nav.log">Action log</span></button>
@@ -75,6 +76,29 @@
         <div class="termFoot">
           <span id="termMode" class="chip"></span>
           <span id="termHint" data-i18n="term.hint">Ctrl+V pastes. Type exit to close the session.</span>
+        </div>
+      </section>
+
+      <!-- programs -->
+      <section class="panel" id="panel-programs">
+        <header class="panelHead">
+          <div>
+            <h1 data-i18n="programs.title">البرامج</h1>
+            <p data-i18n="programs.sub">افتح البرامج اللي على الجهاز بضغطة. اللي مش متثبت بيبان مقفول بصراحة.</p>
+          </div>
+          <div class="headActions">
+            <button class="ghost" id="btnAddProgram" data-i18n="programs.add">ضيف برنامج</button>
+          </div>
+        </header>
+        <div id="programList"></div>
+        <div id="addProgramForm" class="card hidden">
+          <h2 data-i18n="programs.addTitle">برنامج جديد</h2>
+          <label class="field"><span data-i18n="programs.name">الاسم</span><input id="progName" type="text" /></label>
+          <label class="field"><span data-i18n="programs.path">مسار البرنامج</span><input id="progPath" type="text" placeholder="C:\Program Files\..." /></label>
+          <div class="row">
+            <button class="primary" id="progBrowse" data-i18n="programs.browse">اختار من الجهاز</button>
+            <button class="ghost" id="progSave" data-i18n="programs.save">حفظ</button>
+          </div>
         </div>
       </section>
 

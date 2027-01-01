@@ -80,6 +80,13 @@ function extractCall(text) {
   return null;
 }
 
+function withTimeout(promise, ms, fallback) {
+  return Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
 function postJson(url, body, headers, timeoutMs) {
   const data = Buffer.from(JSON.stringify(body));
   return new Promise((resolve, reject) => {
@@ -193,9 +200,10 @@ class Agent {
       return { via: 'groq', message: msg, usage: r.usage || {}, timings: {} };
     }
     if (localError) throw localError;
+    const ar = s.lang === 'ar';
     throw new Error(s.groqKey
-      ? 'the local model is not running and Groq is switched off'
-      : 'no model is installed yet. Open Models and install one, or add a Groq key in Settings.');
+      ? (ar ? 'الموديل المحلي مش شغال، وGroq مقفول من الإعدادات.' : 'the local model is not running and Groq is switched off')
+      : (ar ? 'مفيش موديل متثبت لسه. افتح الموديلات ونزّل واحد، أو ضيف مفتاح Groq من الإعدادات.' : 'no model is installed yet. Open Models and install one, or add a Groq key in Settings.'));
   }
 
   /**
@@ -240,17 +248,23 @@ class Agent {
         }
         called.push(name);
         messages.push({ role: 'assistant', content: text, tool_calls: [call] });
-        const verdict = name === 'run_command' || name === 'wsl_run' ? this.tools.classify(args.command) : (args && args.path ? 'changes' : 'read_only');
         const spec = this.tools.spec(name);
-        const mustAsk = s.askLevel === 'always' && !!spec && (spec.writes || verdict !== 'read_only');
+        const verdict = this.tools.verdictFor(name, args);
+        // Anything that changes the machine or sends something off it always stops at the card.
+        // "Always ask" only widens that to reads; it can never narrow it.
+        const mustAsk = !!spec && (
+          verdict !== 'read_only' ||
+          spec.writes === true ||
+          s.askLevel === 'always'
+        );
         if (mustAsk) {
-          const approved = await this.confirm({
+          const approved = await withTimeout(this.confirm({
             tool: name,
             title: spec ? spec.titleEn : name,
             args,
             verdict,
-            command: args.command || args.path || '',
-          });
+            command: args.command || args.path || args.target || args.url || '',
+          }), 10 * 60 * 1000, false);
           if (!approved) {
             const refusal = s.lang === 'ar' ? 'خلاص، ماعملتهاش.' : "Stopped - I didn't run it.";
             messages.push({ role: 'tool', tool_call_id: call.id || '0', content: 'the user refused this action' });
@@ -266,6 +280,7 @@ class Agent {
         this.onEvent({ type: 'toolResult', name, ok: out.ok, text: out.text.slice(0, 1200) });
         messages.push({ role: 'tool', tool_call_id: call.id || '0', content: out.text.slice(0, 3000) });
       }
+      this.history.push({ role: 'user', content: userText }, { role: 'assistant', content: '(stopped after the step limit)' });
       const stop = s.lang === 'ar'
         ? 'وقفت بعد ' + s.maxSteps + ' خطوات من غير ما أوصل لحل.'
         : 'I stopped after ' + s.maxSteps + ' steps without getting there.';

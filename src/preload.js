@@ -44,6 +44,12 @@ contextBridge.exposeInMainWorld('soul', {
     resize: (c, r) => call('terminal:resize', c, r),
     status: () => call('terminal:status'),
   },
+  programs: {
+    list: () => call('programs:list'),
+    launch: (target) => call('programs:launch', target),
+    add: (name, path) => call('programs:add', name, path),
+    remove: (id) => call('programs:remove', id),
+  },
   log: {
     list: (n) => call('log:list', n),
     clear: () => call('log:clear'),
@@ -57,6 +63,7 @@ contextBridge.exposeInMainWorld('soul', {
     openExternal: (u) => call('app:openExternal', u),
     openPath: (p) => call('app:openPath', p),
     chooseFolder: () => call('app:chooseFolder'),
+    chooseFile: () => call('app:chooseFile'),
     quit: () => call('app:quit'),
     restart: () => call('app:restart'),
   },

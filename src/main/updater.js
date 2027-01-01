@@ -90,7 +90,9 @@ class Updater {
     // Release assets need the API URL and the octet-stream accept header, not the browser URL.
     const headers = { Accept: 'application/octet-stream', 'User-Agent': 'SoulTermX-Windows' };
     if (token) headers.Authorization = 'Bearer ' + token;
-    const url = token || info.asset.url ? info.asset.url : info.asset.browser;
+    // A private asset only comes down through the API URL with a token; a public one comes down
+    // through the browser URL with no credential at all.
+    const url = token ? info.asset.url : info.asset.browser;
     await download(url, target, {
       expectBytes: info.asset.size,
       onProgress: (p) => this.onProgress({ phase: 'update-download', got: p.got, total: p.total }),

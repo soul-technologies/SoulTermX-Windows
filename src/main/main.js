@@ -18,6 +18,7 @@ const { Models } = require('./models');
 const { Agent } = require('./agent');
 const { Terminal } = require('./terminal');
 const { Updater } = require('./updater');
+const { Programs } = require('./programs');
 
 const VERSION = require('../../package.json').version;
 const dataDir = app.getPath('userData');
@@ -30,6 +31,7 @@ let models = null;
 let agent = null;
 let terminal = null;
 let updater = null;
+let programs = null;
 let pendingConfirm = null;
 const actionLog = [];
 
@@ -67,6 +69,8 @@ function boot() {
       send({ type: 'confirm', request: req });
     }),
   });
+  programs = new Programs({ store, onLog: logEntry });
+  tools.setLauncher((target) => programs.launch(target));
   terminal = new Terminal({
     onData: (d) => send({ type: 'terminal', data: d }),
     onExit: (e) => send({ type: 'terminalExit', info: e }),
@@ -120,6 +124,11 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('before-quit', () => {
+  try { if (terminal) terminal.stop(); } catch (_) { /* already gone */ }
+  try { if (llama) llama.stop(); } catch (_) { /* already gone */ }
 });
 
 app.on('window-all-closed', () => {
@@ -178,7 +187,13 @@ handle('tools:list', async () => tools.TOOLS.map((t) => ({
 })));
 
 handle('tools:run', async (name, args) => {
-  const verdict = (name === 'run_command' || name === 'wsl_run') ? tools.classify((args || {}).command) : '';
+  const verdict = tools.verdictFor(name, args || {});
+  // This path exists for the app's own tests. Outside a test run it may only read: anything that
+  // changes the machine or leaves it goes through the agent and its approval card.
+  const testMode = !!process.env.SOUL_SMOKE;
+  if (!testMode && verdict !== 'read_only') {
+    throw new Error('this tool changes the machine, so it only runs through the mind and its approval card');
+  }
   const out = await tools.execute(name, args || {}, agent.toolEnabled());
   logEntry({ tool: name, args, ok: out.ok, note: out.text.slice(0, 400), verdict, manual: true });
   return out;
@@ -232,6 +247,14 @@ handle('terminal:write', async (data) => terminal.write(data));
 handle('terminal:resize', async (cols, rows) => { terminal.resize(cols, rows); return true; });
 handle('terminal:status', async () => terminal.status());
 
+handle('programs:list', async () => programs.list());
+handle('programs:launch', async (target) => {
+  const r = await programs.launch(target);
+  return r;
+});
+handle('programs:add', async (name, programPath) => programs.addProgram(name, programPath));
+handle('programs:remove', async (id) => programs.removeProgram(id));
+
 handle('log:list', async (limit) => actionLog.slice(-(limit || 200)).reverse());
 handle('log:clear', async () => { actionLog.length = 0; return true; });
 
@@ -240,6 +263,10 @@ handle('updater:download', async (info) => updater.downloadLatest(info));
 handle('updater:apply', async (zip, version) => updater.apply(zip, version));
 handle('app:openExternal', async (url) => { await shell.openExternal(String(url)); return true; });
 handle('app:openPath', async (p) => { shell.showItemInFolder(String(p)); return true; });
+handle('app:chooseFile', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe', 'bat', 'cmd', 'lnk'] }] });
+  return r.canceled ? '' : r.filePaths[0];
+});
 handle('app:chooseFolder', async () => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
   return r.canceled ? '' : r.filePaths[0];

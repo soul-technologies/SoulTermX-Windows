@@ -15,6 +15,10 @@ const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 
 const IS_WIN = process.platform === 'win32';
+
+/** Set by the main process: launching needs the programs registry, which lives there. */
+let launcher = null;
+function setLauncher(fn) { launcher = fn; }
 const MAX_OUT = 4000;
 const DEFAULT_TIMEOUT = 60000;
 
@@ -72,6 +76,24 @@ function classify(command) {
     if (SENDS.has(p) && verdict !== 'changes') verdict = 'sends';
   }
   return verdict;
+}
+
+/** The verdict the card shows, from the tool's own nature first and the command second. */
+function verdictFor(name, args) {
+  const t = spec(name);
+  const a = args || {};
+  if (name === 'run_command' || name === 'wsl_run') return classify(a.command);
+  if (t && t.danger) return t.danger;
+  if (t && t.writes) return 'changes';
+  return 'read_only';
+}
+
+/** A string that will be embedded in a PowerShell command must not be able to end it. */
+function safeArg(value, { allowSpaces = true } = {}) {
+  const s = String(value == null ? '' : value);
+  if (/[`"';|&$<>\r\n]/.test(s)) throw new Error('that value has characters a command cannot take: ' + s.slice(0, 60));
+  if (!allowSpaces && /\s/.test(s)) throw new Error('no spaces allowed here');
+  return s;
 }
 
 function clip(s) {
@@ -206,6 +228,28 @@ const TOOLS = [
     },
   },
   {
+    name: 'launch_program',
+    category: 'SYSTEM',
+    titleEn: 'Launch a program',
+    titleAr: 'شغّل برنامج',
+    desc: 'Open an installed Windows program by full path or by a known name (Wireshark, Burp Suite, Nmap), or open a URL in the default browser. It never asks for administrator rights.',
+    params: [
+      { name: 'target', type: 'string', desc: 'program path, known program name, or a URL', required: true },
+    ],
+    writes: true,
+    danger: 'changes',
+    example: { target: 'Wireshark' },
+    run: async (a) => {
+      if (!launcher) return { ok: false, text: 'launching is not available in this session' };
+      try {
+        const r = await launcher(String(a.target || ''));
+        return { ok: true, text: r.text || 'started' };
+      } catch (e) {
+        return { ok: false, text: String(e.message || e) };
+      }
+    },
+  },
+  {
     name: 'sys_info',
     category: 'SYSTEM',
     titleEn: 'Machine info',
@@ -258,7 +302,8 @@ const TOOLS = [
     params: [{ name: 'filter', type: 'string', desc: 'text to filter service names by' }],
     example: { filter: 'wuauserv' },
     run: async (a) => {
-      const f = String(a.filter || '').replace(/['"`]/g, '');
+      let f = '';
+      try { f = safeArg(String(a.filter || '')); } catch (e) { return { ok: false, text: String(e.message) }; }
       const cmd = IS_WIN
         ? 'Get-Service' + (f ? ' -Name "*' + f + '*"' : '') + ' | Select-Object Status,Name,DisplayName | Format-Table -AutoSize | Out-String'
         : 'systemctl list-units --type=service --no-pager | head -20';
@@ -374,7 +419,8 @@ const TOOLS = [
     example: { path: 'C:\\\\Users\\\\Public', pattern: '*.txt' },
     run: async (a) => {
       const root = String(a.path || '').trim();
-      const pat = String(a.pattern || '*').trim();
+      let pat = '*';
+      try { pat = safeArg(String(a.pattern || '*').trim()); } catch (e) { return { ok: false, text: String(e.message) }; }
       const cmd = IS_WIN
         ? 'Get-ChildItem -Path "' + root + '" -Filter "' + pat + '" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 60 FullName,@{n="KB";e={[math]::Round($_.Length/1KB,1)}} | Format-Table -AutoSize | Out-String'
         : 'find "' + root + '" -name "' + pat + '" 2>/dev/null | head -60';
@@ -395,7 +441,8 @@ const TOOLS = [
     example: { path: 'C:\\\\Users\\\\Public', text: 'error' },
     run: async (a) => {
       const root = String(a.path || '').trim();
-      const needle = String(a.text || '').replace(/['"`]/g, '');
+      let needle = '';
+      try { needle = safeArg(String(a.text || '')); } catch (e) { return { ok: false, text: String(e.message) }; }
       if (!needle) return { ok: false, text: 'no text given' };
       const cmd = IS_WIN
         ? 'Get-ChildItem -Path "' + root + '" -Recurse -File -ErrorAction SilentlyContinue | Select-String -Pattern "' + needle + '" -SimpleMatch -List | Select-Object -First 40 Path,LineNumber,Line | Format-List | Out-String'
@@ -452,6 +499,7 @@ const TOOLS = [
     run: async (a) => {
       const host = String(a.host || '').trim().replace(/[^A-Za-z0-9.:\-_]/g, '');
       if (!host) return { ok: false, text: 'no host given' };
+      if (!host) return { ok: false, text: 'no host given' };
       const mode = a.mode || 'ping';
       if (mode === 'dns') {
         const cmd = IS_WIN ? 'Resolve-DnsName -Name "' + host + '" -ErrorAction Stop | Select-Object -First 6 Name,Type,IPAddress | Format-Table -AutoSize | Out-String' : 'getent hosts ' + host;
@@ -482,6 +530,7 @@ const TOOLS = [
     run: async (a) => {
       const url = String(a.url || '').trim();
       if (!/^https?:\/\//i.test(url)) return { ok: false, text: 'only http and https URLs' };
+      try { safeArg(url); } catch (e) { return { ok: false, text: String(e.message) }; }
       const cmd = IS_WIN
         ? '(Invoke-WebRequest -Uri "' + url + '" -UseBasicParsing -TimeoutSec 25).Content'
         : 'curl -sS -L --max-time 25 "' + url + '"';
@@ -582,6 +631,7 @@ const TOOLS = [
     run: async (a) => {
       const p = String(a.path || '').trim();
       if (!p) return { ok: false, text: 'no path given' };
+      if (/["`;|&$<>\r\n]/.test(p)) return { ok: false, text: 'that path has characters this tool will not pass to a shell' };
       const cmd = IS_WIN ? 'Start-Process "' + p + '"' : 'xdg-open "' + p + '" >/dev/null 2>&1 &';
       const r = await runShell(cmd, { timeout: 10000 });
       return { ok: r.code === 0, text: 'opened ' + p };
@@ -658,6 +708,6 @@ async function execute(name, args, enabledFn) {
 }
 
 module.exports = {
-  TOOLS, CATEGORIES, spec, catalogue, schemas, execute, enabledTools, classify,
-  runShell, runWsl, wslAvailable, fmtBytes, IS_WIN,
+  TOOLS, CATEGORIES, spec, catalogue, schemas, execute, enabledTools, classify, verdictFor,
+  runShell, runWsl, wslAvailable, fmtBytes, setLauncher, IS_WIN,
 };

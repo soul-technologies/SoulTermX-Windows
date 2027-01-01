@@ -160,6 +160,18 @@ class Models {
     if (this.downloading) throw new Error('a download is already running');
     fs.mkdirSync(this.dir, { recursive: true });
     const target = this.pathOf(m);
+    try {
+      const st = fs.statfsSync(this.dir);
+      const free = st.bavail * st.bsize;
+      const already = fs.existsSync(target + '.part') ? fs.statSync(target + '.part').size : 0;
+      const need = m.bytes - already + 200 * 1024 * 1024;
+      if (free < need) {
+        throw new Error('not enough space: this model needs ' + Math.ceil(need / 1e9) + ' GB free, and there are ' + Math.floor(free / 1e9) + ' GB');
+      }
+    } catch (e) {
+      if (e && /not enough space/.test(e.message)) throw e;
+      // statfs is not everywhere; a missing check must not stop a download.
+    }
     this.downloading = id;
     try {
       this.onProgress({ id, phase: 'download', got: 0, total: m.bytes });

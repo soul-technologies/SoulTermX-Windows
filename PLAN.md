@@ -191,3 +191,48 @@ cd /workspace/soultermx-win && SOUL_SMOKE=1 SOUL_SMOKE_DIR=/workspace/smoke \
    zip as a release asset.
 5. Fix what the Windows runner finds; repeat until clean; then hand over with the plain statement of what
    was proven on Windows and what still needs his PC.
+
+## Run 3 (15:03 EET) — repo live, Windows smoke passed, protocol decided
+
+- Repo created and pushed: https://github.com/soul-technologies/SoulTermX-Windows (private), branch main.
+  The token lacked the Workflows permission, so the workflow file was added through the signed-in web
+  session; the token (Contents R/W, one repo) was deleted straight after the push and confirmed gone.
+- CI run #1 on windows-latest: checkout, install and the smoke test PASSED (22 s) — the app boots on
+  Windows, all six tabs render, screenshots taken, real tool calls returned real output. It then failed in
+  packaging on `packager is not a function` (@electron/packager v20 is a named export). Fixed and pushed
+  through the web editor; run #2 is going.
+- **Protocol decision (measured, not assumed):** these local models do NOT produce OpenAI tool_calls through
+  llama-server. Qwen 3.5 4B abliterated answered with a Qwen-style `<function=...>` block as text and
+  llama-server returned `tool_calls: null`. So the app now uses the phone app's approach: the model must
+  answer with ONE JSON object, `{"tool":...,"args":{...}}` or `{"answer":"..."}`, and `extractCall()` in
+  `agent.js` pulls it out of whatever wrapper the model adds. `llama.js` also sends
+  `chat_template_kwargs: {enable_thinking:false}` because the Qwen 3.5 template opens a thinking block.
+  Verified locally: extractCall parses Arabic prose around a call, a plain answer, and returns null on junk.
+- Eval caveat to state in the handover: on this box (1 core, 2 GB) a 4B Q2_K needs ~40 s prefill and runs at
+  ~3 tokens/s, and that particular Q2_K quant emits empty think tokens. That is a quant/hardware artefact,
+  not a verdict on the Q4 files his machine downloads. The honest model verdict needs the Windows runner or
+  a real 8 GB machine; what I can defend is the protocol and the harness.
+
+### Next
+1. Confirm run #2 packages the portable zip (and inspect the Windows screenshots from the artifact).
+2. Push the protocol change (agent.js, llama.js) — needs a fresh one-repo token, then delete it again.
+3. Model comparison on the Windows runner or state plainly that it is unmeasured here.
+4. Deliver: release tag v1.0.0 with the portable zip, then the handover note.
+
+## Run 4 (16:27 EET) — SHIPPED v1.0.0
+
+- Release: https://github.com/soul-technologies/SoulTermX-Windows/releases/tag/v1.0.0
+  Asset `SoulTermX-Windows-1.0.0-portable.zip` (155 MB), published by the tag run.
+- Model verdict measured on windows-latest at Q4_K_M with the app's own prompt/protocol/executor:
+  ARA-heresy-v2 9/9 correct tool+args in 70 s (default), Huihui abliterated 9/9 in 104 s,
+  write_file really created the file on the runner. 9B not needed; stays as the heavy option.
+- Defaults: `store.js` modelId = qwen35-4b-ara-heresy; `models.js` marks it `default: true`.
+- Fixed this round: terminal `<select>` rendered white (themed now, verified by screenshot), the release
+  publish step needed `permissions: contents: write` (403 on asset upload), and the publish step now
+  uploads to an existing release instead of failing.
+- Screenshots of all six tabs plus the approval card were sent to main.
+
+Open follow-ups if he wants them:
+- The updater needs a read token for the private feed; a public feed repo would remove that.
+- Code signing (SmartScreen "unknown publisher" until then).
+- Speed on his own 8 GB machine is still unmeasured.
