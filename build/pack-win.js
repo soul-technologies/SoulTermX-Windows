@@ -10,7 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const packager = require('@electron/packager');
+const { packager } = require('@electron/packager');
 const { pngToIco } = require('./png-to-ico');
 
 const root = path.join(__dirname, '..');
