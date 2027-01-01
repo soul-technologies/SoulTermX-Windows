@@ -30,6 +30,16 @@ const PERSONA_AR = `إنت SoulTerm X، العقل اللي جوه كمبيوت�
 ماتخترعش نتايج. لو أداة فشلت، قول فشل إيه وهتعمل إيه بعد كده.
 رد بلغة اللي كتب بيها: مصري لو كتب عربي، وإنجليزي لو كتب إنجليزي.`;
 
+const PROTOCOL_EN = `Reply with ONE JSON object and nothing else - no prose, no markdown, no thinking block.
+To act: {"tool":"<tool name>","args":{...}}
+To speak: {"answer":"<one or two short sentences>"}
+The tool names and their arguments are listed below. Never invent a tool name.`;
+
+const PROTOCOL_AR = `رد بكائن JSON واحد وبس - من غير كلام ولا ماركداون ولا بلوك تفكير.
+عشان تنفّذ: {"tool":"<اسم الأداة>","args":{...}}
+عشان تتكلم: {"answer":"<سطر أو اتنين قصيرين>"}
+أسماء الأدوات ووسائطها في اللستة تحت. ماتخترعش اسم أداة.`;
+
 function systemPrompt({ lang, catalogue, rules, askLevel }) {
   const persona = lang === 'ar' ? PERSONA_AR : PERSONA_EN;
   const head = lang === 'ar' ? 'الأدوات المتاحة (اسم(الوسائط): الوظيفة):' : 'Available tools (name(args): what it does):';
@@ -37,7 +47,37 @@ function systemPrompt({ lang, catalogue, rules, askLevel }) {
     ? (lang === 'ar' ? 'كل أداة بتغيّر الجهاز لازم تستنى إذنه قبل ما تشتغل.' : 'Every tool that changes the machine waits for his approval before it runs.')
     : (lang === 'ar' ? 'الأدوات اللي بتغيّر الجهاز بتشتغل من غير سؤال.' : 'Tools that change the machine run without asking.');
   const extra = (rules || []).filter(Boolean).map((r) => '- ' + r).join('\n');
-  return [persona, ask, extra, head, catalogue].filter(Boolean).join('\n\n');
+  const protocol = lang === 'ar' ? PROTOCOL_AR : PROTOCOL_EN;
+  return [persona, protocol, ask, extra, head, catalogue].filter(Boolean).join('\n\n');
+}
+
+/** Pull one JSON object out of whatever the model wrapped it in. */
+function extractCall(text) {
+  let t = String(text || '').trim();
+  t = t.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  const start = t.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < t.length; i += 1) {
+    const c = t[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; continue; }
+    if (c === '{') depth += 1;
+    else if (c === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        try { return JSON.parse(t.slice(start, i + 1)); } catch (_) { return null; }
+      }
+    }
+  }
+  return null;
 }
 
 function postJson(url, body, headers, timeoutMs) {
@@ -121,7 +161,7 @@ class Agent {
   }
 
   /** Where the answer comes from: the local model, or Groq when the local one cannot do it. */
-  async complete(messages, { useTools = true } = {}) {
+  async complete(messages, { useTools = false } = {}) {
     const s = this.settings();
     const schemas = useTools ? this.tools.schemas(this.toolEnabled()) : null;
     const localReady = !!(this.llama && this.llama.proc);
@@ -173,12 +213,16 @@ class Agent {
       const called = [];
       for (let step = 0; step < s.maxSteps; step += 1) {
         this.onEvent({ type: 'status', text: step === 0 ? 'thinking' : 'working' });
-        const r = await this.complete(messages, { useTools: true });
+        const r = await this.complete(messages, { useTools: false });
         const msg = r.message || {};
-        const calls = msg.tool_calls || [];
         const text = (msg.content || '').trim();
+        const parsed = extractCall(text);
+        const calls = (msg.tool_calls && msg.tool_calls.length)
+          ? msg.tool_calls
+          : (parsed && parsed.tool ? [{ id: 'c' + step, type: 'function', function: { name: String(parsed.tool), arguments: JSON.stringify(parsed.args || {}) } }] : []);
         if (!calls.length) {
-          const answer = text || (s.lang === 'ar' ? 'مفهمتش الطلب ده.' : "I couldn't make sense of that.");
+          const spoken = parsed && parsed.answer ? String(parsed.answer) : text;
+          const answer = spoken || (s.lang === 'ar' ? 'مفهمتش الطلب ده.' : "I couldn't make sense of that.");
           this.history.push({ role: 'user', content: userText }, { role: 'assistant', content: answer });
           if (this.history.length > 40) this.history = this.history.slice(-40);
           this.onEvent({ type: 'answer', text: answer, via: r.via, ms: Date.now() - started, steps: called.length });
@@ -254,4 +298,4 @@ class Agent {
   }
 }
 
-module.exports = { Agent, systemPrompt, GROQ_DEFAULT_MODEL, GROQ_BASE };
+module.exports = { Agent, systemPrompt, extractCall, GROQ_DEFAULT_MODEL, GROQ_BASE };
