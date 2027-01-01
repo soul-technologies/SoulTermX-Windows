@@ -13,6 +13,21 @@ const { CATALOG } = require('../src/main/catalog');
 
 const IS_WIN = process.platform === 'win32';
 
+function search(term) {
+  return new Promise((resolve) => {
+    execFile('winget.exe', ['search', '--name', term, '--source', 'winget', '--accept-source-agreements', '--disable-interactivity'],
+      { timeout: 90000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+        const out = String(stdout || '');
+        const ids = [];
+        out.split(/\r?\n/).forEach((line) => {
+          const m = /^\s*(\S+)\s+(\S+\.\S+)\s+/.exec(line);
+          if (m && /[a-z0-9]\.[a-z0-9]/i.test(m[2])) ids.push(m[2]);
+        });
+        resolve({ ok: !err, ids: [...new Set(ids)].slice(0, 4), out: out.slice(0, 600) });
+      });
+  });
+}
+
 function show(id) {
   return new Promise((resolve) => {
     execFile('winget.exe', ['show', '--id', id, '-e', '--accept-source-agreements', '--disable-interactivity'],
@@ -51,6 +66,7 @@ async function main() {
   const ok = [];
   const missing = [];
   const meta = {};
+  const candidates = {};
   for (const entry of CATALOG) {
     const r = await show(entry.id);
     if (r.ok && !/No package found/i.test(r.out)) {
@@ -59,12 +75,15 @@ async function main() {
       console.log('ok      ' + entry.id + '  scope=' + meta[entry.id].scope + '  size=' + meta[entry.id].sizeMb + 'MB');
     } else {
       missing.push(entry.id);
-      console.log('MISSING ' + entry.id);
+      const guess = entry.id.split('.').pop();
+      const s = await search(guess);
+      candidates[entry.id] = s.ids;
+      console.log('MISSING ' + entry.id + '   candidates: ' + (s.ids.join(', ') || 'none'));
     }
   }
   try {
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
-    fs.writeFileSync(outFile, JSON.stringify({ checkedAt: new Date().toISOString(), ok, missing, meta }, null, 2));
+    fs.writeFileSync(outFile, JSON.stringify({ checkedAt: new Date().toISOString(), ok, missing, meta, candidates }, null, 2));
   } catch (_) { /* the report is a convenience */ }
   console.log('\nwinget-ids: ' + ok.length + ' ok, ' + missing.length + ' missing');
   if (missing.length) {
