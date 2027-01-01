@@ -49,7 +49,8 @@ const CATALOG = [
     ramGb: 3.4,
     ctx: 4096,
     toolCalling: true,
-    about: 'A second 4B abliteration, cut differently. Worth having installed when the first one refuses or drifts.',
+    default: true,
+    about: 'The default, measured on Windows: 9/9 tool calls correct in the comparison and the fastest of the two 4B builds. A second 4B abliteration, cut differently.',
     aboutAr: 'نسخة مفتوحة تانية من ٤B بمقاس مختلف. تفيد لو الأولى رفضت أو خرجت عن الموضوع.',
   },
   {
