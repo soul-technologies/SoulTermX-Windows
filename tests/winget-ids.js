@@ -85,7 +85,11 @@ async function main() {
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, JSON.stringify({ checkedAt: new Date().toISOString(), ok, missing, meta, candidates }, null, 2));
   } catch (_) { /* the report is a convenience */ }
-  console.log('\nwinget-ids: ' + ok.length + ' ok, ' + missing.length + ' missing');
+  // One compact block at the end, so the tail of the log always carries the whole answer.
+  console.log('\n---- CATALOGUE CHECK ----');
+  console.log('ok: ' + ok.length + ', missing: ' + missing.length);
+  for (const id of missing) console.log('MISSING ' + id + ' -> ' + ((candidates[id] || []).join(', ') || 'none'));
+  console.log('---- END CATALOGUE CHECK ----');
   if (missing.length) {
     console.log('not carried by winget: ' + missing.join(', '));
     return 1;
