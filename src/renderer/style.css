@@ -195,3 +195,18 @@ button.link { background: none; border: 0; color: var(--mint); text-decoration: 
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: #1d2c38; border-radius: 999px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* native select, themed to match the app */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: #0c151c;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+  color: var(--text);
+  outline: none;
+  min-width: 140px;
+}
+select:focus { border-color: #2b4d5e; }
+option { background: #0c151c; color: var(--text); }
